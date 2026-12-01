@@ -2,11 +2,15 @@
 //
 // Run: npm test
 import assert from "node:assert/strict";
+import { createSocket } from "node:dgram";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, test } from "node:test";
 import type { BeltpackDevice, CoreState } from "@broadcast/shared";
 import { MediaError, startMediaEngine, type MediaEngine, type MediaNotification } from "../src/media/engine.ts";
-import { activeTalk, talkRecipients } from "../src/media/routing.ts";
+import { OpusDecoders, TAP_SAMPLE_RATE } from "../src/media/opusTap.ts";
+import { activeTalk, talkRecipients, type ActiveTalk } from "../src/media/routing.ts";
 
 function device(id: string, listen: string[], talk?: string): BeltpackDevice {
 	return { id, label: id, listenChannelIds: listen, talkChannelId: talk } as BeltpackDevice;
@@ -32,7 +36,8 @@ const OPUS = {
 let engine: MediaEngine;
 let port: number;
 const told: Array<{ to: string; message: MediaNotification }> = [];
-const tap = { on: false, ended: [] as string[] };
+const tap = { on: false, ended: [] as string[], packets: [] as Buffer[] };
+const feeds: Record<string, ActiveTalk> = {};
 const toldTo = (id: string) => told.filter((item) => item.to === id).map((item) => item.message.type);
 
 before(async () => {
@@ -40,9 +45,10 @@ before(async () => {
 	const started = await startMediaEngine({
 		listenIps: ["127.0.0.1"],
 		port,
-		talkOf: (id) => activeTalk(state, id),
+		talkOf: (id) => feeds[id] ?? activeTalk(state, id),
+		mayProduceVideo: (id) => id in feeds,
 		notify: (to, message) => told.push({ to, message }),
-		tap: { wanted: () => tap.on, onRtp: () => {}, onEnd: (id) => tap.ended.push(id) },
+		tap: { wanted: () => tap.on, onRtp: (_id, packet) => tap.packets.push(Buffer.from(packet)), onEnd: (id) => tap.ended.push(id) },
 	});
 	assert.equal(started.status.engine, "mediasoup", JSON.stringify(started.status));
 	engine = started.engine!;
@@ -166,4 +172,83 @@ test("the core listens in only while a station talks and it is wanted", async ()
 	await engine.sync();
 	await engine.removePeer("t");
 	assert.deepEqual(tap.ended, ["t", "t", "t"]);
+});
+
+test("a feed arrives as plain RTP, passes the router and reaches the listeners of its channel", async () => {
+	state.devices = { l: device("l", ["prog"]), m: device("m", ["ch1"]) };
+	feeds["feed:f"] = { channelId: "prog", recipients: ["l"] };
+	await engine.request("l", "create_transport", { direction: "recv" });
+	await engine.request("m", "create_transport", { direction: "recv" });
+	told.length = 0;
+	tap.packets.length = 0;
+	tap.on = true;
+
+	const ingest = await engine.openIngest("feed:f");
+	assert.equal(ingest.audio.payloadType, 100);
+	assert.equal(ingest.video, undefined);
+	assert.deepEqual(toldTo("l"), ["media_producer"]);
+	assert.deepEqual(toldTo("m"), [], "not on the feed's channel");
+	const announced = told[0].message.payload as { producerId: string; fromDeviceId: string; channelId: string };
+	assert.equal(announced.fromDeviceId, "feed:f");
+	assert.equal(announced.channelId, "prog");
+	const caps = await engine.request("l", "capabilities", undefined);
+	await engine.request("l", "consume", { producerId: announced.producerId, rtpCapabilities: caps });
+	await assert.rejects(engine.request("m", "consume", { producerId: announced.producerId, rtpCapabilities: caps }), /Not allowed/);
+
+	// One second of a 440 Hz tone as Opus over UDP, the way ffmpeg would send it.
+	const OpusScript = createRequire(import.meta.url)("opusscript");
+	const encoder = new OpusScript(48000, 1);
+	const socket = createSocket("udp4");
+	for (let frame = 0; frame < 50; frame += 1) {
+		const pcm = Buffer.alloc(960 * 2);
+		for (let i = 0; i < 960; i += 1) {
+			pcm.writeInt16LE(Math.round(12000 * Math.sin((2 * Math.PI * 440 * (frame * 960 + i)) / 48000)), i * 2);
+		}
+		const header = Buffer.alloc(12);
+		header[0] = 0x80;
+		header[1] = ingest.audio.payloadType;
+		header.writeUInt16BE(frame, 2);
+		header.writeUInt32BE(frame * 960, 4);
+		header.writeUInt32BE(ingest.audio.ssrc, 8);
+		socket.send(Buffer.concat([header, Buffer.from(encoder.encode(pcm, 960))]), ingest.audio.port, "127.0.0.1");
+		await sleep(4);
+	}
+	for (let i = 0; i < 100 && tap.packets.length < 45; i += 1) await sleep(20);
+	socket.close();
+	assert.ok(tap.packets.length >= 45, `the router forwarded ${tap.packets.length} of 50 packets`);
+	assert.ok(((await engine.received("feed:f")).audio ?? 0) > 1000);
+
+	const decoders = new OpusDecoders();
+	let crossings = 0;
+	let samples = 0;
+	let last = 0;
+	tap.packets.forEach((packet, index) => {
+		const out = decoders.decodeRtp("f", packet)!;
+		if (index < 10) return;
+		for (let i = 0; i < out.length; i += 2) {
+			const value = out.readInt16LE(i);
+			if (last <= 0 && value > 0) crossings += 1;
+			last = value;
+			samples += 1;
+		}
+	});
+	const hz = crossings / (samples / TAP_SAMPLE_RATE);
+	assert.ok(Math.abs(hz - 440) < 8, `the tone is still 440 Hz behind the router (${hz.toFixed(1)})`);
+
+	// With picture: a second port, and only feeds may bring video.
+	const withVideo = await engine.openIngest("feed:f", "h264");
+	assert.equal(withVideo.video!.codec, "video/H264");
+	assert.notEqual(withVideo.video!.port, withVideo.audio.port);
+	assert.equal(engine.snapshot().find((item) => item.deviceId === "feed:f")!.video, true);
+	assert.deepEqual(
+		told.filter((item) => item.to === "l" && item.message.type === "media_producer").map((item) => (item.message.payload as any).kind).slice(-2),
+		["audio", "video"],
+	);
+	await engine.request("m", "create_transport", { direction: "send" });
+	await assert.rejects(engine.request("m", "produce", { kind: "video", rtpParameters: OPUS }), /Only audio/);
+
+	await engine.removePeer("feed:f");
+	assert.equal(engine.hasPeer("feed:f"), false);
+	tap.on = false;
+	delete feeds["feed:f"];
 });

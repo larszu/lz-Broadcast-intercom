@@ -482,6 +482,9 @@ input[type="range"]:disabled {
 .phoneHeaderRight { display: flex; align-items: center; gap: 8px; }
 .phoneSettingsBtn { background: none; border: none; color: var(--text2); font-size: 1.2rem; cursor: pointer; padding: 4px 8px; border-radius: 0; }
 .phoneSettingsBtn:hover { color: var(--text); background: var(--bg3); }
+.phoneVideoBtn { font-size: 12px; min-height: 32px; }
+.phoneFeedVideo { display: block; width: 100%; max-height: 40vh; background: var(--bg); flex-shrink: 0; }
+.feedSourcePreview { display: block; width: 100%; max-width: 480px; background: var(--bg); margin-top: 12px; }
 .phoneConn { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 0; border: 1px solid; }
 .phoneConn.on  { color: var(--success); border-color: rgba(46,196,160,0.4); }
 .phoneConn.off { color: var(--danger);  border-color: rgba(224,82,96,0.4); }

@@ -5,12 +5,14 @@
  * beltpacks, and reads the browsers' own WebRTC statistics:
  *   - the listener receives audio with energy while the other one talks,
  *   - nothing leaves the talker's browser when it is not talking,
- *   - a listener that leaves the channel stops receiving.
+ *   - a listener that leaves the channel stops receiving,
+ *   - a third browser is the source of a programme feed (camera and
+ *     microphone): the beltpack hears it and decodes its picture on demand.
  *
  * Usage (core running with the built web UI, as for the smoke test):
  *   npm run test:browser            (BASE=http://host:port, CHROME=/path/to/chrome)
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -115,8 +117,7 @@ function send(method, params = {}, sessionId) {
 	});
 }
 
-async function openBeltpack(deviceId) {
-	const url = `${BASE}/?client=phone&deviceId=${deviceId}&label=${deviceId}`;
+async function openBeltpack(deviceId, url = `${BASE}/?client=phone&deviceId=${deviceId}&label=${deviceId}`) {
 	const { targetId } = await send("Target.createTarget", { url });
 	const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 	const evaluate = async (expression) => {
@@ -135,10 +136,11 @@ async function openBeltpack(deviceId) {
 				awaitPromise: true,
 				returnByValue: true,
 				functionDeclaration: `async function () {
-					const sum = { connections: this.length, sent: 0, received: 0, energy: 0 };
+					const sum = { connections: this.length, sent: 0, received: 0, energy: 0, frames: 0 };
 					for (const pc of this) {
 						for (const report of (await pc.getStats()).values()) {
 							if (report.type === "outbound-rtp" && report.kind === "audio") sum.sent += report.bytesSent || 0;
+							if (report.type === "inbound-rtp" && report.kind === "video") sum.frames += report.framesDecoded || 0;
 							if (report.type === "inbound-rtp" && report.kind === "audio") {
 								sum.received += report.bytesReceived || 0;
 								sum.energy += report.totalAudioEnergy || 0;
@@ -224,7 +226,6 @@ try {
 	ws.send(JSON.stringify({ type: "set_listen", payload: { id: b.deviceId, channelIds: [channelId] } }));
 	await until("audio at B again", async () => (await b.audioStats()).received > stillCut.received + 2000);
 	check("B hears A again after rejoining", true);
-	ws.close();
 
 	await api("POST", "/api/control/action", { action: "ptt_stop", deviceId: a.deviceId, slotIndex: 0 });
 	await until("A's producer to pause", async () => (await station(a.deviceId))?.paused === true);
@@ -234,6 +235,87 @@ try {
 	check("A stops sending when the talk ends", (await a.audioStats()).sent === after.sent);
 
 	check("no listening in after the talk", (await station(a.deviceId)).tapped === false);
+
+	// ── Programme feed from a browser: camera and microphone ──
+	const created = await api("POST", "/api/feeds", { name: "Check PGM" });
+	const feed = created?.feed;
+	check("feed created on the Program channel", feed?.channelId === "__sys_program__", JSON.stringify(created));
+	const source = await openBeltpack(`feed:${feed.id}`, `${BASE}/?client=feed&feed=${feed.id}`);
+	await until("the feed start button", () => source.evaluate(`Boolean(document.querySelector(".feedSourceStartBtn"))`));
+	await source.evaluate(`document.querySelector(".feedSourceStartBtn").click()`);
+	await until("the feed to be live with picture", async () => {
+		const item = ((await api("GET", "/api/feeds"))?.feeds ?? []).find((entry) => entry.id === feed.id);
+		return item?.live && item?.video;
+	});
+	check("feed is live with sound and picture", true);
+
+	ws.send(JSON.stringify({ type: "set_listen", payload: { id: b.deviceId, channelIds: ["__sys_program__"] } }));
+	const beforeFeed = await b.audioStats();
+	await until("feed sound at B", async () => (await b.audioStats()).received > beforeFeed.received + 2000);
+	check("B hears the feed on the Program channel", true);
+	check("no picture is fetched before B asks for it", (await b.audioStats()).frames === 0);
+	await until("the picture button at B", () => b.evaluate(`Boolean(document.querySelector(".phoneVideoBtn"))`));
+	await b.evaluate(`document.querySelector(".phoneVideoBtn").click()`);
+	const seen = await until("decoded picture at B", async () => {
+		const stats = await b.audioStats();
+		return stats.frames > 5 ? stats : null;
+	}, 20000);
+	check("B decodes the feed's picture", true, JSON.stringify(seen));
+	check("the picture is on the page", await b.evaluate(`(() => { const v = document.querySelector(".phoneFeedVideo"); return Boolean(v && v.videoWidth > 0); })()`));
+	const withPicture = (await station(b.deviceId)).consuming.length;
+	await b.evaluate(`document.querySelector(".phoneVideoBtn").click()`);
+	await until("B to stop fetching the picture", async () => (await station(b.deviceId))?.consuming.length === withPicture - 1);
+	await sleep(500);
+	const off = await b.audioStats();
+	await sleep(1000);
+	const stillOff = await b.audioStats();
+	check("picture off: no more frames, the sound goes on", stillOff.frames === off.frames && stillOff.received > off.received, JSON.stringify({ off, stillOff }));
+
+	ws.send(JSON.stringify({ type: "set_listen", payload: { id: a.deviceId, channelIds: ["ch1"] } }));
+	check("a station not on the channel gets nothing from the feed", (await station(a.deviceId)).consuming.length === 0);
+	check("DELETE feed → ok", (await api("DELETE", `/api/feeds/${feed.id}`))?.ok === true);
+	await until("the feed's media to end", async () => !(await station(`feed:${feed.id}`)));
+	check("deleting the feed ends its media", true);
+
+	// ── The same feed as plain RTP from ffmpeg (H.264 and Opus) ──
+	// Needs ffmpeg; the runner image may not have it, a developer machine does.
+	if (spawnSync("ffmpeg", ["-version"]).status === 0) {
+		const rtpFeed = (await api("POST", "/api/feeds", { name: "Check RTP" })).feed;
+		const ingest = await api("POST", `/api/feeds/${rtpFeed.id}/ingest`, { video: "h264" });
+		check("ingest opens two UDP ports", ingest?.ok && ingest.audio.port !== ingest.video.port, JSON.stringify(ingest));
+		const ffmpeg = spawn(
+			"ffmpeg",
+			[
+				"-loglevel", "error", "-re",
+				"-f", "lavfi", "-i", "sine=frequency=440",
+				"-f", "lavfi", "-i", "testsrc=size=640x360:rate=25",
+				"-map", "0:a", "-c:a", "libopus", "-ac", "2", "-ar", "48000",
+				"-payload_type", String(ingest.audio.payloadType), "-ssrc", String(ingest.audio.ssrc),
+				"-f", "rtp", `rtp://127.0.0.1:${ingest.audio.port}`,
+				"-map", "1:v", "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.1", "-pix_fmt", "yuv420p",
+				"-tune", "zerolatency", "-g", "25", "-b:v", "600k",
+				"-payload_type", String(ingest.video.payloadType), "-ssrc", String(ingest.video.ssrc),
+				"-f", "rtp", `rtp://127.0.0.1:${ingest.video.port}`,
+			],
+			{ stdio: "ignore" },
+		);
+		try {
+			ws.send(JSON.stringify({ type: "set_listen", payload: { id: b.deviceId, channelIds: ["__sys_program__"] } }));
+			const before = await b.audioStats();
+			await until("ffmpeg's sound at B", async () => (await b.audioStats()).received > before.received + 4000);
+			check("B hears the RTP feed", true);
+			await until("the picture button at B", () => b.evaluate(`Boolean(document.querySelector(".phoneVideoBtn"))`));
+			await b.evaluate(`document.querySelector(".phoneVideoBtn").click()`);
+			await until("decoded H.264 at B", async () => (await b.audioStats()).frames > before.frames + 10, 20000);
+			check("B decodes the H.264 picture of the RTP feed", true);
+		} finally {
+			ffmpeg.kill();
+			await api("DELETE", `/api/feeds/${rtpFeed.id}`);
+		}
+	} else {
+		console.log("  –  RTP feed from ffmpeg: not run (no ffmpeg on this machine)");
+	}
+	ws.close();
 
 	await api("DELETE", "/api/devices/web-rtccheck-c");
 	await api("DELETE", `/api/devices/${a.deviceId}`);

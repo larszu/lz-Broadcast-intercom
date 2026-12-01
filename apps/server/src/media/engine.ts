@@ -32,6 +32,10 @@ export interface MediaEngineOptions {
 	port: number;
 	/** What the device is sending right now and who may hear it. */
 	talkOf(deviceId: string): ActiveTalk | null;
+	/** Stations talk, feeds may also show a picture. */
+	mayProduceVideo?(deviceId: string): boolean;
+	/** UDP ports for plain RTP ingests (feeds from ffmpeg, GStreamer, a bridge). */
+	ingestPorts?: { min: number; max: number };
 	notify(deviceId: string, message: MediaNotification): void;
 	/** The core listens in on a talking station (transcription, PCM fallback). */
 	tap?: {
@@ -45,18 +49,42 @@ export interface MediaEngineOptions {
 interface Peer {
 	send?: ms.WebRtcTransport;
 	recv?: ms.WebRtcTransport;
-	producer?: ms.Producer;
+	/** Plain RTP ingests of a feed. */
+	plain: ms.PlainTransport[];
+	/** At most one producer per kind. */
+	producers: Map<MediaKind, ms.Producer>;
 	/** producerId -> consumer */
 	consumers: Map<string, ms.Consumer>;
 }
 
-const AUDIO_CODEC = {
-	kind: "audio",
-	mimeType: "audio/opus",
-	clockRate: 48000,
-	channels: 2,
-	parameters: { useinbandfec: 1 },
+export type MediaKind = "audio" | "video";
+export type IngestVideoCodec = "vp8" | "h264";
+
+/** Where a feed source sends its RTP. RTCP is muxed on the same port. */
+export interface IngestEndpoint {
+	port: number;
+	payloadType: number;
+	ssrc: number;
+	codec: string;
+}
+
+const OPUS = { mimeType: "audio/opus", clockRate: 48000, channels: 2 } as const;
+const VP8 = { mimeType: "video/VP8", clockRate: 90000 } as const;
+const H264 = {
+	mimeType: "video/H264",
+	clockRate: 90000,
+	parameters: { "packetization-mode": 1, "profile-level-id": "42e01f", "level-asymmetry-allowed": 1 },
 } as const;
+
+const ROUTER_CODECS = [
+	{ kind: "audio", ...OPUS, parameters: { useinbandfec: 1 } },
+	{ kind: "video", ...VP8 },
+	{ kind: "video", ...H264 },
+] as const;
+
+// Fixed values a plain RTP source has to use; it cannot negotiate.
+const INGEST_AUDIO_PT = 100;
+const INGEST_VIDEO_PT = 102;
 
 export class MediaError extends Error {}
 
@@ -87,7 +115,7 @@ export class MediaEngine {
 	private peer(deviceId: string): Peer {
 		let peer = this.peers.get(deviceId);
 		if (!peer) {
-			peer = { consumers: new Map() };
+			peer = { plain: [], producers: new Map(), consumers: new Map() };
 			this.peers.set(deviceId, peer);
 		}
 		return peer;
@@ -95,7 +123,9 @@ export class MediaEngine {
 
 	private ownerOf(producerId: string): string | undefined {
 		for (const [deviceId, peer] of this.peers) {
-			if (peer.producer?.id === producerId) return deviceId;
+			for (const producer of peer.producers.values()) {
+				if (producer.id === producerId) return deviceId;
+			}
 		}
 		return undefined;
 	}
@@ -116,6 +146,8 @@ export class MediaEngine {
 					return this.consume(deviceId, data);
 				case "resume_consumer":
 					return this.resumeConsumer(deviceId, data);
+				case "close_consumer":
+					return this.closeConsumer(deviceId, data);
 				default:
 					throw new MediaError(`Unknown media method: ${String(method)}`);
 			}
@@ -162,15 +194,72 @@ export class MediaEngine {
 	private async produce(deviceId: string, data: any) {
 		const peer = this.peers.get(deviceId);
 		if (!peer?.send) throw new MediaError("Send transport not ready");
-		if (data?.kind !== "audio") throw new MediaError("Only audio can be produced here");
-		this.dropProducer(deviceId);
+		const kind: MediaKind = data?.kind;
+		if (kind !== "audio" && !(kind === "video" && this.opts.mayProduceVideo?.(deviceId))) {
+			throw new MediaError("Only audio can be produced here");
+		}
 		// Created paused: nothing is forwarded until the station talks.
-		const producer = await peer.send.produce({ kind: "audio", rtpParameters: data.rtpParameters, paused: true });
-		peer.producer = producer;
+		const producer = await peer.send.produce({ kind, rtpParameters: data.rtpParameters, paused: true });
+		await this.adopt(deviceId, peer, producer);
+		return { id: producer.id };
+	}
+
+	private async adopt(deviceId: string, peer: Peer, producer: ms.Producer): Promise<void> {
+		const kind = producer.kind as MediaKind;
+		const previous = peer.producers.get(kind);
+		if (previous) {
+			previous.close();
+			this.forgetProducer(deviceId, previous);
+		}
+		peer.producers.set(kind, producer);
 		this.announced.set(producer.id, new Map());
 		producer.on("transportclose", () => this.forgetProducer(deviceId, producer));
 		await this.syncNow();
-		return { id: producer.id };
+	}
+
+	/**
+	 * Opens plain RTP ports for a feed: Opus on one, optionally video on a
+	 * second. The source address is learned from the first packet (comedia).
+	 */
+	openIngest(peerId: string, video?: IngestVideoCodec): Promise<{ audio: IngestEndpoint; video?: IngestEndpoint }> {
+		return this.run(async () => {
+			if (this.closed) throw new MediaError("Media engine is closed");
+			const peer = this.peer(peerId);
+			peer.plain.forEach((transport) => transport.close());
+			peer.plain = [];
+			const open = async (kind: MediaKind, codec: { mimeType: string; clockRate: number }, payloadType: number) => {
+				const transport = await this.router.createPlainTransport({
+					listenInfo: { protocol: "udp", ip: "0.0.0.0", portRange: this.opts.ingestPorts },
+					rtcpMux: true,
+					comedia: true,
+				});
+				peer.plain.push(transport);
+				const ssrc = 0x4c5a0000 + Math.floor(Math.random() * 0xffff);
+				const producer = await transport.produce({
+					kind,
+					paused: true,
+					rtpParameters: {
+						codecs: [{ ...codec, payloadType }],
+						encodings: [{ ssrc }],
+						rtcp: { cname: `feed-${peerId}` },
+					},
+				});
+				await this.adopt(peerId, peer, producer);
+				return { port: transport.tuple.localPort, payloadType, ssrc, codec: codec.mimeType };
+			};
+			const audio = await open("audio", OPUS, INGEST_AUDIO_PT);
+			return video ? { audio, video: await open("video", video === "h264" ? H264 : VP8, INGEST_VIDEO_PT) } : { audio };
+		});
+	}
+
+	/** Bytes the core has received from this peer, per kind. */
+	async received(peerId: string): Promise<Partial<Record<MediaKind, number>>> {
+		const result: Partial<Record<MediaKind, number>> = {};
+		for (const [kind, producer] of this.peers.get(peerId)?.producers ?? []) {
+			const stats = await producer.getStats();
+			result[kind] = stats.reduce((sum, item) => sum + (item.byteCount ?? 0), 0);
+		}
+		return result;
 	}
 
 	private async consume(deviceId: string, data: any) {
@@ -204,9 +293,18 @@ export class MediaEngine {
 		return {};
 	}
 
+	/** The station stops watching or hearing; it stays entitled and may consume again. */
+	private closeConsumer(deviceId: string, data: any) {
+		const peer = this.peers.get(deviceId);
+		const producerId = String(data?.producerId ?? "");
+		peer?.consumers.get(producerId)?.close();
+		peer?.consumers.delete(producerId);
+		return {};
+	}
+
 	private forgetProducer(deviceId: string, producer: ms.Producer): void {
 		const peer = this.peers.get(deviceId);
-		if (peer?.producer === producer) peer.producer = undefined;
+		if (peer?.producers.get(producer.kind as MediaKind) === producer) peer.producers.delete(producer.kind as MediaKind);
 		const recipients = this.announced.get(producer.id);
 		this.announced.delete(producer.id);
 		this.untap(deviceId, producer.id);
@@ -216,11 +314,11 @@ export class MediaEngine {
 		}
 	}
 
-	private dropProducer(deviceId: string): void {
-		const producer = this.peers.get(deviceId)?.producer;
-		if (!producer) return;
-		producer.close();
-		this.forgetProducer(deviceId, producer);
+	private dropProducers(deviceId: string): void {
+		for (const producer of [...(this.peers.get(deviceId)?.producers.values() ?? [])]) {
+			producer.close();
+			this.forgetProducer(deviceId, producer);
+		}
 	}
 
 	/** Bring producers and consumers in line with who talks to whom. Call after every state change. */
@@ -233,42 +331,47 @@ export class MediaEngine {
 
 	private async syncNow(): Promise<void> {
 		for (const [deviceId, peer] of this.peers) {
-			const producer = peer.producer;
-			if (!producer || producer.closed) continue;
-			const talk = this.opts.talkOf(deviceId);
-			if (!talk) {
-				// Silent. Consumers stay: nothing flows while the producer is paused,
-				// and the next talk to the same listeners starts without a round trip.
-				if (!producer.paused) await producer.pause();
-				this.untap(deviceId, producer.id);
-				continue;
+			for (const producer of peer.producers.values()) {
+				if (!producer.closed) await this.syncProducer(deviceId, producer);
 			}
-			if (this.opts.tap?.wanted(deviceId)) await this.tap(deviceId, producer);
-			else this.untap(deviceId, producer.id);
-			const recipients = this.announced.get(producer.id) ?? new Map<string, string>();
-			this.announced.set(producer.id, recipients);
-			const wanted = new Set(talk.recipients);
-			for (const recipientId of [...recipients.keys()]) {
-				if (wanted.has(recipientId)) continue;
-				recipients.delete(recipientId);
-				const other = this.peers.get(recipientId);
-				other?.consumers.get(producer.id)?.close();
-				other?.consumers.delete(producer.id);
-				this.opts.notify(recipientId, { type: "media_producer_closed", payload: { producerId: producer.id } });
-			}
-			for (const recipientId of wanted) {
-				if (recipients.get(recipientId) === talk.channelId) continue;
-				// Only stations that can receive are told; the others get it when
-				// their receive transport appears.
-				if (!this.peers.get(recipientId)?.recv) continue;
-				recipients.set(recipientId, talk.channelId);
-				this.opts.notify(recipientId, {
-					type: "media_producer",
-					payload: { producerId: producer.id, fromDeviceId: deviceId, channelId: talk.channelId, kind: "audio" },
-				});
-			}
-			if (producer.paused) await producer.resume();
 		}
+	}
+
+	private async syncProducer(deviceId: string, producer: ms.Producer): Promise<void> {
+		const kind = producer.kind as MediaKind;
+		const talk = this.opts.talkOf(deviceId);
+		if (!talk) {
+			// Silent. Consumers stay: nothing flows while the producer is paused,
+			// and the next talk to the same listeners starts without a round trip.
+			if (!producer.paused) await producer.pause();
+			this.untap(deviceId, producer.id);
+			return;
+		}
+		if (kind === "audio" && this.opts.tap?.wanted(deviceId)) await this.tap(deviceId, producer);
+		else this.untap(deviceId, producer.id);
+		const recipients = this.announced.get(producer.id) ?? new Map<string, string>();
+		this.announced.set(producer.id, recipients);
+		const wanted = new Set(talk.recipients);
+		for (const recipientId of [...recipients.keys()]) {
+			if (wanted.has(recipientId)) continue;
+			recipients.delete(recipientId);
+			const other = this.peers.get(recipientId);
+			other?.consumers.get(producer.id)?.close();
+			other?.consumers.delete(producer.id);
+			this.opts.notify(recipientId, { type: "media_producer_closed", payload: { producerId: producer.id } });
+		}
+		for (const recipientId of wanted) {
+			if (recipients.get(recipientId) === talk.channelId) continue;
+			// Only stations that can receive are told; the others get it when
+			// their receive transport appears.
+			if (!this.peers.get(recipientId)?.recv) continue;
+			recipients.set(recipientId, talk.channelId);
+			this.opts.notify(recipientId, {
+				type: "media_producer",
+				payload: { producerId: producer.id, fromDeviceId: deviceId, channelId: talk.channelId, kind },
+			});
+		}
+		if (producer.paused) await producer.resume();
 	}
 
 	private async tap(deviceId: string, producer: ms.Producer): Promise<void> {
@@ -291,24 +394,29 @@ export class MediaEngine {
 		return this.run(async () => {
 			const peer = this.peers.get(deviceId);
 			if (!peer) return;
-			this.dropProducer(deviceId);
+			this.dropProducers(deviceId);
 			peer.send?.close();
 			peer.recv?.close();
+			peer.plain.forEach((transport) => transport.close());
 			this.peers.delete(deviceId);
 			for (const recipients of this.announced.values()) recipients.delete(deviceId);
 		});
 	}
 
 	/** For status and tests. */
-	snapshot(): Array<{ deviceId: string; producing: boolean; paused: boolean; tapped: boolean; receiving: boolean; consuming: string[] }> {
-		return [...this.peers].map(([deviceId, peer]) => ({
-			deviceId,
-			producing: Boolean(peer.producer),
-			paused: peer.producer?.paused ?? true,
-			tapped: Boolean(peer.producer && this.taps.has(peer.producer.id)),
-			receiving: Boolean(peer.recv),
-			consuming: [...peer.consumers.keys()],
-		}));
+	snapshot(): Array<{ deviceId: string; producing: boolean; video: boolean; paused: boolean; tapped: boolean; receiving: boolean; consuming: string[] }> {
+		return [...this.peers].map(([deviceId, peer]) => {
+			const producers = [...peer.producers.values()];
+			return {
+				deviceId,
+				producing: producers.length > 0,
+				video: peer.producers.has("video"),
+				paused: producers.every((producer) => producer.paused),
+				tapped: producers.some((producer) => this.taps.has(producer.id)),
+				receiving: Boolean(peer.recv),
+				consuming: [...peer.consumers.keys()],
+			};
+		});
 	}
 
 	/** Whether the station can receive over WebRTC. The others need the PCM fallback. */
@@ -316,8 +424,8 @@ export class MediaEngine {
 		return Boolean(this.peers.get(deviceId)?.recv);
 	}
 
-	producerIdOf(deviceId: string): string | undefined {
-		return this.peers.get(deviceId)?.producer?.id;
+	hasPeer(deviceId: string): boolean {
+		return this.peers.has(deviceId);
 	}
 
 	close(): void {
@@ -354,7 +462,7 @@ export async function startMediaEngine(
 		);
 		if (listenInfos.length === 0) throw new Error("no address to listen on");
 		const webRtcServer = await worker.createWebRtcServer({ listenInfos });
-		const router = await worker.createRouter({ mediaCodecs: [AUDIO_CODEC] });
+		const router = await worker.createRouter({ mediaCodecs: ROUTER_CODECS.map((codec) => ({ ...codec })) });
 		const engine = new MediaEngine(worker, router, webRtcServer, opts);
 		worker.on("died", () => opts.log?.("mediasoup worker died — audio falls back to PCM over WebSocket after a restart"));
 		return { engine, status: { engine: "mediasoup", port: opts.port, addresses } };

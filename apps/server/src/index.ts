@@ -14,7 +14,7 @@ import { WebSocketServer } from "ws";
 import { atomicWrite, bakPath, readWithBackup } from "./configStore.js";
 import { zertifikatBesorgen } from "./tls.js";
 import { MediaError, startMediaEngine, type MediaEngine, type MediaStatus } from "./media/engine.js";
-import { ALL_CALL, activeTalk, talkRecipients } from "./media/routing.js";
+import { ALL_CALL, activeTalk, talkRecipients, type ActiveTalk } from "./media/routing.js";
 import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { TRANSCRIPT_FORMATS, TranscriptLog, type TranscriptFormat } from "./transcriptLog.js";
 import {
@@ -47,6 +47,7 @@ import type {
 	CaptionFeed,
 	MatrixRoute,
 	PluginBridgeConfig,
+	ProgramFeed,
 	PopupMode,
 	ReplyMode,
 	ServerMessage,
@@ -61,6 +62,7 @@ import {
 	diffIntercomPlan,
 	readIntercomPlan,
 	applyAudioControl,
+	FEED_PEER_PREFIX,
 	SYSTEM_CHANNEL_ANNOUNCEMENT,
 	SYSTEM_CHANNEL_EMERGENCY,
 	SYSTEM_CHANNEL_PROGRAM,
@@ -86,6 +88,8 @@ const MOCK_MODE = process.env.MOCK_DEVICES === "1";
 // One port for all WebRTC media (UDP and TCP), so a firewall needs one rule.
 const MEDIA_PORT = Number(process.env.MEDIA_PORT || PORT + 1);
 const MEDIA_AKTIV = process.env.INTERCOM_MEDIA !== "0";
+// UDP ports for feeds that arrive as plain RTP ("40100-40199").
+const [INGEST_MIN, INGEST_MAX] = (process.env.MEDIA_INGEST_PORTS || "40100-40199").split("-").map(Number);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Datenverzeichnis (configs/, models/). Standard ist das repo-interne `data/`
 // relativ zum gebauten Server. In der Electron-Desktop-App liegt es dagegen im
@@ -486,6 +490,7 @@ function hydrateState(raw: Partial<CoreState>, configName: string, updatedAt?: n
 		keywordRules: Array.isArray(raw.keywordRules) ? raw.keywordRules : [],
 		captionFeed: { ...defaultCaptionFeed(), ...(raw.captionFeed || {}) },
 		revokedDeviceIds: Array.isArray(raw.revokedDeviceIds) ? raw.revokedDeviceIds.map(String) : [],
+		feeds: raw.feeds && typeof raw.feeds === "object" ? raw.feeds : {},
 		events: raw.events || [],
 	};
 
@@ -1192,6 +1197,109 @@ function handleMessage(message: ClientMessage): void {
 
 app.get("/api/media/status", (_req, res) => {
 	res.json({ ...mediaStatus, stations: mediaEngine?.snapshot() ?? [] });
+});
+
+// ─── Programme feeds ─────────────────────────────────────────────────────────
+// A feed plays into a channel (usually Program) without being a station.
+// Its sound and picture arrive as plain RTP (ffmpeg, GStreamer, a bridge) or
+// from a browser with camera and microphone (`?client=feed&feed=<id>`).
+
+const feedPeerId = (feedId: string) => `${FEED_PEER_PREFIX}${feedId}`;
+
+/** A feed "talks" on its channel for as long as its source exists. */
+function feedTalk(peerId: string): ActiveTalk | null {
+	const feed = state.feeds?.[peerId.slice(FEED_PEER_PREFIX.length)];
+	if (!feed) return null;
+	return {
+		channelId: feed.channelId,
+		recipients: Object.values(state.devices)
+			.filter((device) => device.listenChannelIds.includes(feed.channelId))
+			.map((device) => device.id),
+	};
+}
+
+async function feedList() {
+	const feeds = [];
+	for (const feed of Object.values(state.feeds ?? {})) {
+		const station = mediaEngine?.snapshot().find((item) => item.deviceId === feedPeerId(feed.id));
+		feeds.push({
+			...feed,
+			live: Boolean(station?.producing),
+			video: Boolean(station?.video),
+			receivedBytes: (await mediaEngine?.received(feedPeerId(feed.id))) ?? {},
+		});
+	}
+	return feeds;
+}
+
+app.get("/api/feeds", async (_req, res) => {
+	res.json({ ok: true, feeds: await feedList() });
+});
+
+app.post("/api/feeds", async (req, res) => {
+	const name = String(req.body?.name ?? "").trim();
+	const channelId = String(req.body?.channelId ?? SYSTEM_CHANNEL_PROGRAM);
+	if (!name) {
+		res.status(400).json({ ok: false, error: "A feed needs a name" });
+		return;
+	}
+	if (!state.channels[channelId]) {
+		res.status(400).json({ ok: false, error: `Unknown channel: ${channelId}` });
+		return;
+	}
+	const feed: ProgramFeed = { id: `feed-${randomUUID().slice(0, 8)}`, name, channelId };
+	state.feeds = { ...(state.feeds ?? {}), [feed.id]: feed };
+	emitEvent("config", `Feed ${feed.name} added on ${state.channels[channelId].name}`);
+	await saveConfig();
+	res.status(201).json({ ok: true, feed });
+});
+
+app.delete("/api/feeds/:id", async (req, res) => {
+	const feed = state.feeds?.[req.params.id];
+	if (!feed) {
+		res.status(404).json({ ok: false, error: "Feed not found" });
+		return;
+	}
+	await mediaEngine?.removePeer(feedPeerId(feed.id));
+	delete state.feeds![feed.id];
+	emitEvent("config", `Feed ${feed.name} removed`);
+	await saveConfig();
+	res.json({ ok: true });
+});
+
+app.post("/api/feeds/:id/ingest", async (req, res) => {
+	const feed = state.feeds?.[req.params.id];
+	if (!feed) {
+		res.status(404).json({ ok: false, error: "Feed not found" });
+		return;
+	}
+	if (!mediaEngine) {
+		res.status(409).json({ ok: false, error: "Feeds need the media engine (see /api/media/status)" });
+		return;
+	}
+	const video = req.body?.video;
+	if (video !== undefined && video !== "vp8" && video !== "h264") {
+		res.status(400).json({ ok: false, error: "video must be vp8 or h264" });
+		return;
+	}
+	try {
+		const ingest = await mediaEngine.openIngest(feedPeerId(feed.id), video);
+		emitEvent("system", `Feed ${feed.name}: RTP ingest open on UDP ${ingest.audio.port}${ingest.video ? ` and ${ingest.video.port}` : ""}`);
+		res.json({ ok: true, hosts: getLanHosts(), ...ingest });
+	} catch (error) {
+		res.status(500).json({ ok: false, error: describeError(error) });
+	}
+});
+
+app.delete("/api/feeds/:id/ingest", async (req, res) => {
+	const feed = state.feeds?.[req.params.id];
+	if (!feed) {
+		res.status(404).json({ ok: false, error: "Feed not found" });
+		return;
+	}
+	await mediaEngine?.removePeer(feedPeerId(feed.id));
+	emitEvent("system", `Feed ${feed.name}: source closed`);
+	res.json({ ok: true });
 });
 
 app.get("/api/state", (_req, res) => {
@@ -2110,6 +2218,15 @@ wss.on("connection", (ws) => {
 	ws.on("message", (raw) => {
 		try {
 			const parsed = JSON.parse(raw.toString()) as ClientMessage;
+			if (parsed.type === "register_feed_source") {
+				// The socket becomes the feed's media peer; it is not a station.
+				const feed = state.feeds?.[parsed.payload.feedId];
+				if (feed) {
+					wsDeviceMap.set(ws, feedPeerId(feed.id));
+					emitEvent("system", `Feed ${feed.name}: browser source connected`);
+				}
+				return;
+			}
 			if (parsed.type === "media_request") {
 				// The station is the one this socket registered as — not an id
 				// the message claims.
@@ -2346,7 +2463,9 @@ initializeState()
 				listenIps: ["127.0.0.1", ...getLanHosts()],
 				announcedAddress: process.env.MEDIA_ANNOUNCED_IP || undefined,
 				port: MEDIA_PORT,
-				talkOf: (deviceId) => activeTalk(state, deviceId),
+				talkOf: (peerId) => (peerId.startsWith(FEED_PEER_PREFIX) ? feedTalk(peerId) : activeTalk(state, peerId)),
+				mayProduceVideo: (peerId) => peerId.startsWith(FEED_PEER_PREFIX),
+				ingestPorts: { min: INGEST_MIN, max: INGEST_MAX },
 				notify: (deviceId, message) => sendToDevices([deviceId], message),
 				tap: { wanted: tapWanted, onRtp: handleTappedRtp, onEnd: handleTapEnd },
 				log: (text) => emitEvent("system", text),

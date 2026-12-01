@@ -342,6 +342,27 @@ async function run() {
 		mws.close();
 	}
 
+	// ── Programme feeds ──
+	check("feed without a name is refused", (await api("POST", "/api/feeds", {})).status === 400);
+	check("feed on an unknown channel is refused", (await api("POST", "/api/feeds", { name: "X", channelId: "nope" })).status === 400);
+	const feedMade = await api("POST", "/api/feeds", { name: "Smoke PGM" });
+	check("POST /api/feeds → 201 on the Program channel", feedMade.status === 201 && feedMade.json?.feed?.channelId === "__sys_program__");
+	const feedId = feedMade.json?.feed?.id;
+	const feedRow = (await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId);
+	check("new feed is listed and not live", feedRow && feedRow.live === false);
+	check("ingest of an unknown feed → 404", (await api("POST", "/api/feeds/nope/ingest")).status === 404);
+	check("ingest with an unknown video codec → 400 or 409", [400, 409].includes((await api("POST", `/api/feeds/${feedId}/ingest`, { video: "av1" })).status));
+	if (media.json?.engine === "mediasoup") {
+		const ingest = await api("POST", `/api/feeds/${feedId}/ingest`, { video: "vp8" });
+		check("ingest opens RTP ports for sound and picture", ingest.json?.ok && ingest.json.audio.port > 0 && ingest.json.video.port > 0, JSON.stringify(ingest.json));
+		const liveRow = (await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId);
+		check("feed with an open ingest is live with picture", liveRow?.live === true && liveRow?.video === true);
+		check("closing the ingest → ok", (await api("DELETE", `/api/feeds/${feedId}/ingest`)).json?.ok === true);
+		check("feed is no longer live", (await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId)?.live === false);
+	}
+	check("DELETE feed → 200", (await api("DELETE", `/api/feeds/${feedId}`)).status === 200);
+	check("DELETE unknown feed → 404", (await api("DELETE", `/api/feeds/${feedId}`)).status === 404);
+
 	// ── Cleanup ──
 	check("DELETE device → 200", (await api("DELETE", "/api/devices/bp-smoke-1")).status === 200);
 	check("DELETE device ws → 200", (await api("DELETE", "/api/devices/ws-smoke-1")).status === 200);

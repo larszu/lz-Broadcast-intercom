@@ -24,6 +24,11 @@ interface Options {
   /** 0..1 for audio heard on this channel. */
   volumeFor: (channelId: string) => number;
   outputDeviceId?: string;
+  /** Show the picture of a feed this station may see. Off: no video is fetched. */
+  wantVideo?: boolean;
+  /** A feed source also sends a picture and programme sound instead of speech. */
+  videoTrack?: MediaStreamTrack | null;
+  programSound?: boolean;
 }
 
 interface Heard {
@@ -38,6 +43,9 @@ export function useWebRtcAudio(o: Options) {
   const [receiving, setReceiving] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [videoAvailable, setVideoAvailable] = useState(false);
+  const [videoStream, setVideoStream] = useState<MediaStream | null>(null);
+  const syncVideoRef = useRef<(() => void) | null>(null);
   const [device, setDevice] = useState<msc.Device | null>(null);
   const requestRef = useRef<((method: string, data?: unknown) => Promise<any>) | null>(null);
   const producerRef = useRef<msc.Producer | null>(null);
@@ -67,8 +75,32 @@ export function useWebRtcAudio(o: Options) {
       });
     requestRef.current = request;
 
+    // Pictures are only fetched while someone wants to see them.
+    const offers = new Map<string, Announcement>();
+    let watched: { producerId: string; consumer: msc.Consumer } | null = null;
+    const syncVideo = async () => {
+      setVideoAvailable(offers.size > 0);
+      const want = optionsRef.current.wantVideo ? [...offers.values()][0] : undefined;
+      if (watched && watched.producerId !== want?.producerId) {
+        const old = watched;
+        watched = null;
+        old.consumer.close();
+        setVideoStream(null);
+        if (offers.has(old.producerId)) await request("close_consumer", { producerId: old.producerId });
+      }
+      if (!want || watched || !recv || !loaded) return;
+      const params = await request("consume", { producerId: want.producerId, rtpCapabilities: loaded.rtpCapabilities });
+      if (stopped || watched) return;
+      const consumer = await recv.consume(params);
+      watched = { producerId: want.producerId, consumer };
+      setVideoStream(new MediaStream([consumer.track]));
+      await request("resume_consumer", { consumerId: consumer.id });
+    };
+    syncVideoRef.current = () => void syncVideo().catch((e) => setError(String(e?.message || e)));
+
     const stopHearing = (producerId: string) => {
       waiting.delete(producerId);
+      if (offers.delete(producerId)) syncVideoRef.current?.();
       const item = heard.get(producerId);
       if (!item) return;
       heard.delete(producerId);
@@ -84,11 +116,15 @@ export function useWebRtcAudio(o: Options) {
         known.element.volume = optionsRef.current.volumeFor(a.channelId);
         return;
       }
+      if (a.kind === "video") {
+        offers.set(a.producerId, a);
+        syncVideoRef.current?.();
+        return;
+      }
       if (!recv || !loaded) {
         waiting.set(a.producerId, a);
         return;
       }
-      if (a.kind !== "audio") return;
       const params = await request("consume", { producerId: a.producerId, rtpCapabilities: loaded.rtpCapabilities });
       if (stopped) return;
       const consumer = await recv.consume(params);
@@ -139,6 +175,7 @@ export function useWebRtcAudio(o: Options) {
         waiting.delete(a.producerId);
         await hear(a);
       }
+      await syncVideo();
     })().catch((e) => {
       if (!stopped) setError(String(e?.message || e));
     });
@@ -150,6 +187,10 @@ export function useWebRtcAudio(o: Options) {
       requestRef.current = null;
       pending.forEach((waiter) => waiter.reject(new Error("connection closed")));
       [...heard.keys()].forEach(stopHearing);
+      syncVideoRef.current = null;
+      watched?.consumer.close();
+      setVideoStream(null);
+      setVideoAvailable(false);
       recv?.close();
       setDevice(null);
       setReceiving(false);
@@ -157,7 +198,7 @@ export function useWebRtcAudio(o: Options) {
   }, [session, engineOn, sendWs, setMediaHandler]);
 
   // The send side: only with a microphone.
-  const { micTrack } = o;
+  const { micTrack, videoTrack = null, programSound = false } = o;
   useEffect(() => {
     const request = requestRef.current;
     if (!device || !micTrack || !request) return;
@@ -181,12 +222,16 @@ export function useWebRtcAudio(o: Options) {
         // enabled, because the level meter and the PCM fallback read it too.
         disableTrackOnPause: false,
         zeroRtpOnPause: true,
-        codecOptions: { opusFec: true, opusDtx: true },
+        codecOptions: programSound
+          ? { opusStereo: true, opusFec: true, opusDtx: false, opusMaxAverageBitrate: 128000 }
+          : { opusFec: true, opusDtx: true },
       });
       if (stopped) {
         producer.close();
         return;
       }
+      if (videoTrack) await t.produce({ track: videoTrack, stopTracks: false });
+      if (stopped) return;
       if (!optionsRef.current.talking) producer.pause();
       producerRef.current = producer;
       setSending(true);
@@ -199,7 +244,11 @@ export function useWebRtcAudio(o: Options) {
       transport?.close();
       setSending(false);
     };
-  }, [device, micTrack]);
+  }, [device, micTrack, videoTrack, programSound]);
+
+  useEffect(() => {
+    syncVideoRef.current?.();
+  }, [o.wantVideo]);
 
   // Not talking: nothing leaves the browser.
   useEffect(() => {
@@ -216,5 +265,5 @@ export function useWebRtcAudio(o: Options) {
     });
   });
 
-  return { receiving, sending, error };
+  return { receiving, sending, error, videoAvailable, videoStream };
 }

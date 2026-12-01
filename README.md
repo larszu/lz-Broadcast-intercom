@@ -39,6 +39,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Live captions** (Setup → Automation) — every transcript line of all or chosen channels goes out immediately as one **OSC** message, by default `/lzvm/caption s:text` to [LZ Vision Mixer](https://github.com/larszu/lz-vision-mixer) (`127.0.0.1:4210`), which shows it in its captions graphic; optionally as "Speaker: text" and with a layer number as a second `i` argument; at most 10 lines per second, a *Test* button sends a sample caption. Stored in the show config; REST `GET`/`PATCH /api/automation/captions`, `POST /api/automation/captions/test`
 - **Plugin Bridge** — optional VST/audio plugin integration via WebSocket
 - **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. Optional like Vosk — without it the core stays on PCM over WebSocket; `GET /api/media/status` says which path is active. The core listens in on a talking station itself (Opus decoded to 16 kHz PCM), so **transcription, keyword rules and live captions** follow what is actually said on the channel, a line ends when the talk ends, and listeners that cannot receive WebRTC still get the audio as PCM. The **browser beltpack** talks and listens this way: the microphone is sent as Opus only while the station talks (no RTP leaves the browser otherwise), also when a Companion key opens the talk; if WebRTC cannot be set up it keeps working over PCM. After a reconnect the beltpack registers again by itself. The desktop app still uses the PCM path ([#49](https://github.com/larszu/lz-Broadcast-intercom/issues/49))
+- **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
 - **Intercom plan import** — reads the vendor-neutral `avplan-intercom` file the AV Planner Suite exports: conferences, stations, and talk/listen kept apart. Merged by name, never deleting ([details](docs/plan-import.md))
@@ -245,6 +246,30 @@ what the optional mkcert step above is for.
 
 ---
 
+## Programme feed
+
+```bash
+# 1. Create the feed (once; it is stored in the show config)
+curl -X POST http://localhost:4001/api/feeds -H 'Content-Type: application/json' -d '{"name":"PGM"}'
+
+# 2a. Browser as source: open on the machine with the camera / capture card
+#     https://<core>:4443/?client=feed&feed=<id>
+
+# 2b. Plain RTP: ask for the ports, then send to them
+curl -X POST http://localhost:4001/api/feeds/<id>/ingest -H 'Content-Type: application/json' -d '{"video":"h264"}'
+#  -> { "audio": { "port", "payloadType": 100, "ssrc" }, "video": { "port", "payloadType": 102, "ssrc" }, "hosts": [...] }
+ffmpeg -re -i <source> \
+  -map 0:a -c:a libopus -ac 2 -ar 48000 -payload_type 100 -ssrc <audio.ssrc> -f rtp rtp://<core>:<audio.port> \
+  -map 0:v -c:v libx264 -profile:v baseline -level 3.1 -pix_fmt yuv420p -tune zerolatency -g 25 \
+  -payload_type 102 -ssrc <video.ssrc> -f rtp rtp://<core>:<video.port>
+```
+
+Payload type and SSRC must be the ones the core answered with. A plain RTP
+source cannot be asked for a key frame, so send one every second or so (`-g`).
+The first packet decides where a port accepts RTP from; the ports are not
+encrypted — keep them inside the production network. Listeners that cannot
+receive WebRTC do not get the feed.
+
 ## Desktop app (Windows / macOS)
 
 [`apps/desktop/`](apps/desktop/) is an Electron shell that packages the intercom
@@ -400,7 +425,8 @@ pushes `state` / `event` messages on every change.
 | `direct_call` | `{ fromDeviceId, toUserId }` |
 | `direct_call_end` | `{ tempChannelId }` |
 | `transcribe_audio` | `{ id, channelId, sampleRate, audio }` |
-| `media_request` | `{ requestId, method, data? }` — WebRTC signalling for the station this socket registered as. Methods: `capabilities`, `create_transport { direction: "send" \| "recv" }`, `connect_transport { transportId, dtlsParameters }`, `produce { kind: "audio", rtpParameters }` (created paused; the core resumes it while the station talks), `consume { producerId, rtpCapabilities }` (refused unless the station is a recipient right now), `resume_consumer { consumerId }` |
+| `media_request` | `{ requestId, method, data? }` — WebRTC signalling for the station this socket registered as. Methods: `capabilities`, `create_transport { direction: "send" \| "recv" }`, `connect_transport { transportId, dtlsParameters }`, `produce { kind: "audio", rtpParameters }` (created paused; the core resumes it while the station talks; `video` only for a feed source), `consume { producerId, rtpCapabilities }` (refused unless the station is a recipient right now), `resume_consumer { consumerId }`, `close_consumer { producerId }` |
+| `register_feed_source` | `{ feedId }` — this socket is the browser source of a feed |
 
 **Server → Client:**
 
@@ -435,6 +461,9 @@ pushes `state` / `event` messages on every change.
 | PATCH | `/api/devices/:id/user` | Assign device to user |
 | GET | `/api/sessions` | Active WebSocket sessions |
 | GET | `/api/media/status` | Active audio path (`mediasoup` or `ws-pcm` with the reason) and the stations with media |
+| GET/POST | `/api/feeds` | List programme feeds (with `live`, `video`, received bytes) / create one `{ name, channelId? }` |
+| DELETE | `/api/feeds/:id` | Delete a feed and end its media |
+| POST/DELETE | `/api/feeds/:id/ingest` | Open plain RTP ports for the feed `{ video?: "vp8" \| "h264" }` / close the source |
 | POST | `/api/control/action` | Companion control action |
 | PATCH | `/api/matrix` | Set a matrix route (from → to on channel) |
 | GET/PATCH | `/api/audio/plugin-bridge` | Plugin bridge config |
@@ -466,6 +495,7 @@ Request body: `{ action, deviceId?, slotIndex? }`. Actions that target a device
 | `MEDIA_PORT` | `PORT + 1` (`4002`) | The one port for all WebRTC media, UDP and TCP — open it in the firewall |
 | `MEDIA_ANNOUNCED_IP` | – | Only behind NAT: the address clients reach the media port at. Unset, the core binds every LAN address it finds at start |
 | `INTERCOM_MEDIA` | – | Set to `0` to keep the core on PCM over WebSocket |
+| `MEDIA_INGEST_PORTS` | `40100-40199` | UDP port range for feeds that arrive as plain RTP |
 | `INTERCOM_DATA_DIR` | `data/` next to the built server | Base dir for `configs/` + `models/`; the desktop app points this at the OS user-data dir |
 | `WEB_DIST` | `apps/web/dist` next to the built server | When present, the core serves the built web UI from here (same origin as the API); unset in dev, where Vite serves it |
 | `VOSK_MODEL_PATH` | `data/models/vosk-model-small-en-us-0.15` | Path to an unpacked Vosk model |
