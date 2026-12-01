@@ -32,6 +32,7 @@
     "build": "npm run build -w @broadcast/shared && npm run build -w @broadcast/server && npm run build -w @broadcast/web",
     "test": "node --import tsx --test apps/server/test/*.test.ts",
     "test:smoke": "node scripts/smoke-test.mjs",
+    "test:browser": "node scripts/media/browser-check.mjs",
     "docs:reachable": "node scripts/docs-reachable.mjs",
     "actions:check": "node scripts/actions-node-runtime.mjs",
     "presets:check": "node scripts/presets-check.mjs",

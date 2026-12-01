@@ -2032,6 +2032,7 @@ app.patch("/api/devices/:id/audio", (req, res) => {
 });
 
 function removeDevice(id: string): void {
+	void mediaEngine?.removePeer(id);
 	(state.devices[id].transcriptionChannelIds || []).forEach((channelId) => {
 		dropRecognizer(id, channelId);
 	});
@@ -2331,6 +2332,16 @@ initializeState()
 		// Eagerly attempt to load Vosk so moduleLoaded reflects true state from the start
 		loadVoskIfAvailable();
 		if (MEDIA_AKTIV) {
+			// mediasoup listens for SIGINT/SIGTERM to stop its worker, and a
+			// process with a listener no longer ends on the signal: the core
+			// survived its first `kill` and kept the port. Registered before
+			// the worker exists — a signal during start-up was swallowed too.
+			for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+				process.once(signal, () => {
+					mediaEngine?.close();
+					process.exit(code);
+				});
+			}
 			const started = await startMediaEngine({
 				listenIps: ["127.0.0.1", ...getLanHosts()],
 				announcedAddress: process.env.MEDIA_ANNOUNCED_IP || undefined,
@@ -2342,16 +2353,6 @@ initializeState()
 			});
 			mediaEngine = started.engine;
 			mediaStatus = started.status;
-			// mediasoup listens for SIGINT/SIGTERM to stop its worker, and a
-			// process with a listener no longer ends on the signal: the core
-			// survived its first `kill`. Stop the worker, then let the signal
-			// do what it does without us.
-			for (const signal of ["SIGINT", "SIGTERM"] as const) {
-				process.once(signal, () => {
-					mediaEngine?.close();
-					process.kill(process.pid, signal);
-				});
-			}
 		} else {
 			mediaStatus = { engine: "ws-pcm", reason: "switched off (INTERCOM_MEDIA=0)" };
 		}

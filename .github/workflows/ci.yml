@@ -161,6 +161,13 @@ jobs:
       - name: Smoke-Test
         run: npm run test:smoke
 
+      # Zwei echte Browser-Beltpacks (Chrome des Runners, Kunst-Mikrofon)
+      # sprechen ueber WebRTC durch den laufenden Kern. Gelesen wird die
+      # WebRTC-Statistik der Browser selbst: Ton kommt an, nichts verlaesst
+      # den Browser ohne Sprechen, und wer den Kanal verlaesst, hoert nichts.
+      - name: Zwei Browser-Beltpacks ueber WebRTC
+        run: npm run test:browser
+
       # mediasoup haengt sich an SIGTERM, um seinen Worker zu beenden — und ein
       # Prozess mit Signal-Listener endet nicht mehr von selbst. Der Kern
       # ueberlebte so sein erstes `kill` und hielt den Port.
