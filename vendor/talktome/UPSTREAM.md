@@ -20,6 +20,11 @@ was changed.
   (`src/server/serverCore.js` upstream). Changed: consume is refused unless the
   station is a recipient; stale consumers are closed before the producer resumes.
 
+- `apps/server/src/compat/talktome.ts` — the client protocol (event names,
+  payload shapes, handshake order) from `headless-client/specification.md`
+  §4–§6 and §8. Changed: users log in with an access key generated here, there
+  is no default account; rights and routing are this core's.
+
 ## Changed files
 
 None yet.

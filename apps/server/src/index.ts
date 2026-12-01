@@ -3,7 +3,7 @@ import AdmZip from "adm-zip";
 import express from "express";
 import { createServer } from "node:http";
 import { createServer as createTlsServer } from "node:https";
-import { randomUUID } from "node:crypto";
+import { randomUUID, X509Certificate } from "node:crypto";
 import { createRequire } from "node:module";
 import { existsSync, readdirSync } from "node:fs";
 import { promises as fs } from "node:fs";
@@ -16,6 +16,7 @@ import { zertifikatBesorgen } from "./tls.js";
 import { MediaError, startMediaEngine, type MediaEngine, type MediaStatus } from "./media/engine.js";
 import { ALL_CALL, activeTalk, talkRecipients, type ActiveTalk } from "./media/routing.js";
 import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
+import { attachTalktomeCompat } from "./compat/talktome.js";
 import { TRANSCRIPT_FORMATS, TranscriptLog, type TranscriptFormat } from "./transcriptLog.js";
 import {
 	CAPTION_MAX_PER_SECOND,
@@ -573,7 +574,24 @@ if (existsSync(WEB_DIST)) {
 }
 
 const server = createServer(app);
-const wss = new WebSocketServer({ server, path: "/ws" });
+// `noServer`: two WebSocket endpoints share each HTTP server — the core's own
+// `/ws` and Socket.IO for talktome clients. A `ws` server bound to the HTTP
+// server answers every other upgrade with 400, Socket.IO's included.
+const wss = new WebSocketServer({ noServer: true });
+
+function routeUpgrades(target: import("node:http").Server | import("node:https").Server): void {
+	target.on("upgrade", (req, socket, head) => {
+		const url = req.url || "";
+		if (url.startsWith("/ws")) {
+			wss.handleUpgrade(req, socket as never, head, (ws) => {
+				wss.emit("connection", ws, req);
+			});
+		} else if (!url.startsWith("/socket.io/")) {
+			socket.destroy();
+		}
+	});
+}
+routeUpgrades(server);
 
 // Map ws connection → registered device ID (updated on register_device)
 const wsDeviceMap = new Map<import("ws").WebSocket, string>();
@@ -581,6 +599,9 @@ const wsDeviceMap = new Map<import("ws").WebSocket, string>();
 // Auto-Release-Timer pro Gerät (Green-GO "ActiveTime"): ein rastender/offener
 // Talk wird nach `callBehavior.activeTimeSec` Sekunden automatisch beendet.
 const talkAutoReleaseTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let talktomeCompat: ReturnType<typeof attachTalktomeCompat> | undefined;
+/** SHA-256 of the core's own certificate, once TLS is up. */
+let tlsFingerprint: string | null = null;
 
 function clearTalkAutoRelease(deviceId: string): void {
 	const timer = talkAutoReleaseTimers.get(deviceId);
@@ -642,6 +663,7 @@ function emitState(): void {
 	// Every state change passes here, so this is where the media engine
 	// learns who talks to whom now.
 	void mediaEngine?.sync();
+	talktomeCompat?.stateChanged();
 }
 
 /** Alias für emit — semantisch: an alle Clients senden */
@@ -792,6 +814,15 @@ function relayAudioChunk(senderDeviceId: string, channelId: string, sampleRate: 
 		type: "audio_chunk",
 		payload: { fromDeviceId: senderDeviceId, channelId, sampleRate, audio },
 	});
+}
+
+/** Devices whose media notifications do not travel over the core's WebSocket. */
+const mediaNotifiers = new Map<string, (message: ServerMessage) => void>();
+
+function notifyMedia(deviceId: string, message: ServerMessage): void {
+	const notifier = mediaNotifiers.get(deviceId);
+	if (notifier) notifier(message);
+	else sendToDevices([deviceId], message);
 }
 
 // Opus over WebRTC (mediasoup) when available, otherwise PCM over this WebSocket.
@@ -1302,6 +1333,24 @@ app.delete("/api/feeds/:id/ingest", async (req, res) => {
 	res.json({ ok: true });
 });
 
+// ─── Clients that speak the talktome protocol (headless panel, …) ────────────
+// Declared further up: `emitState` calls it and can run before this line.
+talktomeCompat = attachTalktomeCompat(
+	app,
+	{
+		state: () => state,
+		dispatch: (message) => handleMessage(message),
+		engine: () => mediaEngine,
+		setNotifier: (deviceId, fn) => {
+			if (fn) mediaNotifiers.set(deviceId, fn);
+			else mediaNotifiers.delete(deviceId);
+		},
+		event: (text) => emitEvent("system", text),
+	},
+	DATA_DIR,
+);
+talktomeCompat.attach(server);
+
 app.get("/api/state", (_req, res) => {
 	res.json(state);
 });
@@ -1607,6 +1656,9 @@ app.get("/api/network/hosts", (_req, res) => {
 		// Damit die Oberflaeche sagen kann, WOHIN man wechseln muss, wenn das
 		// Mikrofon gesperrt ist (#23) — statt nur, dass HTTPS noetig waere.
 		tlsPort: TLS_AKTIV ? TLS_PORT : null,
+		// What a client pins when it cannot check the self-signed certificate
+		// against a CA (headless panel: `tls.fingerprint_sha256`).
+		tlsFingerprintSha256: tlsFingerprint,
 	});
 });
 
@@ -2466,7 +2518,7 @@ initializeState()
 				talkOf: (peerId) => (peerId.startsWith(FEED_PEER_PREFIX) ? feedTalk(peerId) : activeTalk(state, peerId)),
 				mayProduceVideo: (peerId) => peerId.startsWith(FEED_PEER_PREFIX),
 				ingestPorts: { min: INGEST_MIN, max: INGEST_MAX },
-				notify: (deviceId, message) => sendToDevices([deviceId], message),
+				notify: notifyMedia,
 				tap: { wanted: tapWanted, onRtp: handleTappedRtp, onEnd: handleTapEnd },
 				log: (text) => emitEvent("system", text),
 			});
@@ -2509,18 +2561,11 @@ initializeState()
 				const tls = await zertifikatBesorgen(DATA_DIR, getLanHosts());
 				tlsHosts = tls.hosts;
 				tlsNeu = tls.neuErzeugt;
+				tlsFingerprint = new X509Certificate(tls.cert).fingerprint256;
 				const tlsServer = createTlsServer({ key: tls.key, cert: tls.cert }, app);
 				wss.addListener("close", () => tlsServer.close());
-				tlsServer.on("upgrade", (req, socket, head) => {
-					const { url } = req;
-					if (!url || !url.startsWith("/ws")) {
-						socket.destroy();
-						return;
-					}
-					wss.handleUpgrade(req, socket as never, head, (ws) => {
-						wss.emit("connection", ws, req);
-					});
-				});
+				routeUpgrades(tlsServer);
+				talktomeCompat?.attach(tlsServer);
 				tlsServer.listen(TLS_PORT);
 			} catch (error) {
 				// Kein Grund, den ganzen Kern nicht zu starten: ohne TLS laeuft
@@ -2573,6 +2618,10 @@ initializeState()
 				}
 				console.log("Beim ersten Aufruf warnt der Browser vor dem selbst ausgestellten");
 				console.log("Zertifikat. Das ist erwartet: \"Erweitert\" -> \"Weiter zu ...\". Einmal je Geraet.");
+				if (tlsFingerprint) {
+					console.log(`Fingerabdruck des Zertifikats (SHA-256), zum Pinnen in Panel und Bridge:`);
+					console.log(`               ${tlsFingerprint}`);
+				}
 				if (tlsNeu) {
 					console.log(`(Zertifikat neu erzeugt in ${DATA_DIR}, gueltig fuer: ${tlsHosts.join(", ")})`);
 				}

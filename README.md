@@ -270,6 +270,46 @@ The first packet decides where a port accepts RTP from; the ports are not
 encrypted — keep them inside the production network. Listeners that cannot
 receive WebRTC do not get the feed.
 
+## talktome-compatible clients
+
+The core speaks the client protocol of [talktome](https://github.com/thepoison606/talktome)
+v1.6.9 (Socket.IO on `/socket.io`, REST under `/api/v1/…`), so that its
+headless panel — a Raspberry Pi with a Stream Deck, a headset and GPIO — can
+be a station of this intercom. Every talk and every listen goes through the
+same rights and the same matrix as a browser beltpack.
+
+| talktome | here |
+|---|---|
+| user with password | user with an **access key** (Setup → Devices & Users → *Access key*). Shown once, kept as a hash in `compat.json` next to the configs — never in the show config, which is sent to every client. No default account, no default password |
+| conference | channel (partyline); listen-only where the user may not talk |
+| feed | the Program channel |
+| key order on the panel | order of the channels |
+| several keys held | one channel — the key pressed last; all of the user's partylines at once is an all-call, if the user may |
+| second login of the same user | conflict, or takeover with `force` |
+
+```toml
+# /etc/talktome-headless/cam1.toml on the panel
+[server]
+url = "https://<core>:4443"
+[user]
+name = "Camera 1"            # the user's name here
+password = "xxxxx-xxxxx-xxxxx-xxxxx-xxxxx"   # its access key
+[tls]
+fingerprint_sha256 = "AB:CD:…"   # printed at start; also GET /api/network/hosts
+```
+
+Pin the certificate (`fingerprint_sha256`) rather than switching the check
+off (`insecure = true`): the core's certificate is self-signed, and the
+fingerprint is all a panel needs to know it is talking to this core.
+
+Not mapped: direct talk to a user, guest login, productions (there is one),
+camera tally, the remote panel, and the REST sessions of the talktome Bridge.
+
+**How this is tested.** `npm run test:compat` plays the panel's part as its
+specification describes it — login, registration, media set-up, talk, being
+talked to, takeover, revoked key. The real panel needs Linux with ALSA and has
+not been run against this core yet.
+
 ## Desktop app (Windows / macOS)
 
 [`apps/desktop/`](apps/desktop/) is an Electron shell that packages the intercom
@@ -331,6 +371,13 @@ listener who leaves is cut on the server:
 
 ```bash
 npm test
+```
+
+A stand-in for the talktome headless panel logs in and talks (see
+[talktome-compatible clients](#talktome-compatible-clients)):
+
+```bash
+npm run test:compat         # BASE=http://host:port
 ```
 
 Two real browser beltpacks (headless Chrome with its fake microphone) talk
@@ -461,6 +508,10 @@ pushes `state` / `event` messages on every change.
 | PATCH | `/api/devices/:id/user` | Assign device to user |
 | GET | `/api/sessions` | Active WebSocket sessions |
 | GET | `/api/media/status` | Active audio path (`mediasoup` or `ws-pcm` with the reason) and the stations with media |
+| GET | `/api/access-keys` | Which users have an access key (no secrets) |
+| POST/DELETE | `/api/users/:id/access-key` | Create or replace the user's access key (answered once in clear) / revoke it and end its sessions |
+| POST | `/api/v1/companion/auth/login` | talktome protocol: `{ name, password }` → 12-hour token; at most 10 failures per minute and address |
+| GET | `/users/:id/targets`, `/users/:id/productions`, `/login/options` | talktome protocol (bearer token) |
 | GET/POST | `/api/feeds` | List programme feeds (with `live`, `video`, received bytes) / create one `{ name, channelId? }` |
 | DELETE | `/api/feeds/:id` | Delete a feed and end its media |
 | POST/DELETE | `/api/feeds/:id/ingest` | Open plain RTP ports for the feed `{ video?: "vp8" \| "h264" }` / close the source |

@@ -161,6 +161,12 @@ jobs:
       - name: Smoke-Test
         run: npm run test:smoke
 
+      # Ein Stellvertreter des talktome-Headless-Panels meldet sich mit einem
+      # Zugangsschluessel an, spricht und wird angesprochen — nach dessen
+      # Spezifikation, ueber Socket.IO neben dem eigenen /ws.
+      - name: talktome-Protokoll (Stellvertreter des Headless-Panels)
+        run: npm run test:compat
+
       # Zwei echte Browser-Beltpacks (Chrome des Runners, Kunst-Mikrofon)
       # sprechen ueber WebRTC durch den laufenden Kern. Gelesen wird die
       # WebRTC-Statistik der Browser selbst: Ton kommt an, nichts verlaesst
