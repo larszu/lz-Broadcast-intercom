@@ -25,6 +25,7 @@
   },
   "optionalDependencies": {
     "mediasoup": "^3.32.2",
+    "opusscript": "^0.1.1",
     "vosk": "^0.3.39"
   },
   "license": "UNLICENSED"
