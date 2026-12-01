@@ -3,6 +3,7 @@ import type { CoreState } from "@broadcast/shared";
 import { useIntercomStore } from "./hooks/useIntercomStore";
 import { StartScreen } from "./views/StartScreen";
 import { PhoneClient } from "./views/PhoneClient";
+import { FeedSource } from "./views/FeedSource";
 import { MonitorView } from "./views/MonitorView";
 import { ConfigView } from "./views/ConfigView";
 import { FirstStartWizard } from "./views/FirstStartWizard";
@@ -19,6 +20,7 @@ export default function App() {
   const searchParams = new URLSearchParams(window.location.search);
   const isClientMode = searchParams.get("mode") === "client"
     || searchParams.get("client") === "phone"
+    || searchParams.get("client") === "feed"
     || searchParams.get("client") === "web";
   const [showStart, setShowStart] = useState(!isClientMode);
   const [page, setPage] = useState<Page>("monitor");
@@ -76,6 +78,11 @@ export default function App() {
   }
 
 
+
+  const feedId = searchParams.get("client") === "feed" ? searchParams.get("feed") || "" : "";
+  if (feedId) {
+    return <FeedSource feedId={feedId} state={state} sendWs={sendWs} connection={connection} mediaStatus={mediaStatus} setMediaHandler={setMediaHandler} />;
+  }
 
   if (isClientMode) {
     return <PhoneClient state={state} sendWs={sendWs} connected={connected} setAudioChunkHandler={setAudioChunkHandler} connection={connection} mediaStatus={mediaStatus} setMediaHandler={setMediaHandler} />;

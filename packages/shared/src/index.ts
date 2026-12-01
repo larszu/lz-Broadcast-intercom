@@ -456,6 +456,20 @@ export interface CaptionFeed {
   layer?: number;
 }
 
+/**
+ * A source that plays into a channel without being a station: programme
+ * sound, optionally with picture. Everyone who listens to the channel hears
+ * it. The media peer of a feed is called `feed:<id>`.
+ */
+export interface ProgramFeed {
+  id: string;
+  name: string;
+  /** Usually the Program system channel. */
+  channelId: string;
+}
+
+export const FEED_PEER_PREFIX = "feed:";
+
 export interface CoreState {
   activeConfig: ConfigRef;
   users: Record<string, IntercomUser>;
@@ -477,6 +491,8 @@ export interface CoreState {
   keywordRules?: KeywordRule[];
   /** Live caption feed (optional: older configs lack it). */
   captionFeed?: CaptionFeed;
+  /** Programme feeds (optional: older configs lack it). */
+  feeds?: Record<string, ProgramFeed>;
   /**
    * Browser beltpacks the admin has revoked: they may not register again
    * until restored. An operator control, not access control — the core has
@@ -585,7 +601,9 @@ export type ClientMessage =
   | {
       type: "media_request";
       payload: { requestId: string; method: string; data?: unknown };
-    };
+    }
+  /** This socket is the source of a feed (webcam and microphone of a browser). */
+  | { type: "register_feed_source"; payload: { feedId: string } };
 
 export type ServerMessage =
   | { type: "state"; payload: CoreState }

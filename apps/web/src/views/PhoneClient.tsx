@@ -127,6 +127,14 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
   // and the beltpack registers again by itself.
   const revoked = Boolean(state.revokedDeviceIds?.includes(clientId.current));
   const micTrack = useMemo(() => stream?.getAudioTracks()[0] ?? null, [stream]);
+  const [showVideo, setShowVideo] = useState(false);
+  const someoneTalksToMe = Object.values(state.devices).some(
+    (device) =>
+      device.id !== clientId.current &&
+      Boolean(device.talkChannelId) &&
+      (device.talkChannelId === "all" || listenChannels.has(device.talkChannelId!)),
+  );
+  const programDimDb = state.users[resolvedUserId]?.callBehavior?.priorityDimDb ?? -6;
   const rtc = useWebRtcAudio({
     session: connection > 0 && registeredOn === connection && !revoked ? connection : null,
     mediaStatus,
@@ -135,9 +143,16 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
     micTrack,
     // Also when the core says so: a Companion key can open this station's talk.
     talking: talking || Boolean(myDevice?.talkChannelId),
-    volumeFor: () => 1,
+    // Programme sound steps back while someone talks to this station (IFB).
+    volumeFor: (channelId) =>
+      state.channels[channelId]?.type === "program" && someoneTalksToMe ? 10 ** (programDimDb / 20) : 1,
     outputDeviceId: outputDevice || undefined,
+    wantVideo: showVideo,
   });
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.srcObject = rtc.videoStream;
+  }, [rtc.videoStream]);
   // Over WebRTC the core hears the talk itself; no PCM goes up the WebSocket.
   const rtcSendingRef = useRef(false);
   rtcSendingRef.current = rtc.sending;
@@ -553,12 +568,21 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
             setSetupUserId(resolvedUserId);
             setSetupDone(false);
           }} title={t.settings}>⚙</button>
+          {rtc.videoAvailable && (
+            <button className="phoneSettingsBtn phoneVideoBtn" onClick={() => setShowVideo((on) => !on)}>
+              {showVideo ? t.feedVideoHide : t.feedVideoShow}
+            </button>
+          )}
           <span
             className={`phoneConn ${connected ? "on" : "off"}`}
             title={mediaStatus ? (rtc.receiving ? t.audioPathWebrtc : t.audioPathPcm) : undefined}
           >{connected ? t.online : t.offline}</span>
         </div>
       </header>
+
+      {showVideo && rtc.videoAvailable && (
+        <video ref={videoRef} className="phoneFeedVideo" autoPlay muted playsInline />
+      )}
 
       <section className="phoneChannels">
         {availableChannels.map((ch) => {
