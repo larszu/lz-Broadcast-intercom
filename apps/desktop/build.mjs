@@ -64,7 +64,7 @@ await build({
 	outdir: dist,
 	// `mediasoup` (Opus/WebRTC) is optional as well and needs Node >= 22 plus
 	// its worker binary; the packaged core falls back to PCM over WebSocket.
-	external: ["vosk", "mediasoup", "bufferutil", "utf-8-validate"],
+	external: ["vosk", "mediasoup", "opusscript", "bufferutil", "utf-8-validate"],
 	define: { "import.meta.url": "__importMetaUrl" },
 	banner: { js: "const __importMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
 });

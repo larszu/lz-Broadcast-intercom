@@ -15,6 +15,7 @@ import { atomicWrite, bakPath, readWithBackup } from "./configStore.js";
 import { zertifikatBesorgen } from "./tls.js";
 import { MediaError, startMediaEngine, type MediaEngine, type MediaStatus } from "./media/engine.js";
 import { ALL_CALL, activeTalk, talkRecipients } from "./media/routing.js";
+import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { TRANSCRIPT_FORMATS, TranscriptLog, type TranscriptFormat } from "./transcriptLog.js";
 import {
 	CAPTION_MAX_PER_SECOND,
@@ -828,6 +829,57 @@ function runCaptionFeed(hit: TranscriptHit): void {
 	});
 }
 
+/** May this station's talk on the channel be transcribed? Rights first, then its own choice. */
+function transcriptionWanted(device: BeltpackDevice, channelId: string): boolean {
+	const assignedUser = ensureUser(device.userId);
+	if (assignedUser && !assignedUser.permissions.transcriptionChannelIds.includes(channelId)) {
+		return false;
+	}
+	// An all-call belongs to no channel: it is written down when the station
+	// transcribes anything at all.
+	if (channelId === ALL_CALL) {
+		return (device.transcriptionChannelIds || []).length > 0;
+	}
+	return (device.transcriptionChannelIds || []).includes(channelId);
+}
+
+function emitTranscriptLine(device: BeltpackDevice, channelId: string, text: string): void {
+	const channelName = channelId === ALL_CALL ? "ALL CALL" : state.channels[channelId]?.name || channelId;
+	transcriptLog.add({ id: randomUUID(), ts: now(), kind: "line", channelId, channelName, sender: device.label, text });
+	emitEvent("transcript", `[${channelName}] ${device.label}: ${text}`);
+	const hit = { channelId, channelName, sender: device.label, text, ts: now() };
+	runKeywordRules(hit);
+	runCaptionFeed(hit);
+}
+
+/** Feeds 16-bit mono PCM to the recognizer of this station and channel. */
+function transcribePcm(device: BeltpackDevice, channelId: string, sampleRate: number, pcm: Buffer): void {
+	const recognizer = ensureRecognizer(device.id, channelId, sampleRate);
+	if (!recognizer) {
+		if (!voskWarningEmitted && voskRuntime.disabledReason) {
+			voskWarningEmitted = true;
+			console.warn(`[Vosk] Not available: ${voskRuntime.disabledReason}`);
+			emitEvent("system", `Transcription disabled: ${voskRuntime.disabledReason}`);
+		}
+		return;
+	}
+	if (pcm.length === 0) {
+		return;
+	}
+
+	try {
+		if (!recognizer.acceptWaveform(pcm)) {
+			return;
+		}
+		const text = parseVoskText(recognizer.result());
+		if (text) {
+			emitTranscriptLine(device, channelId, text);
+		}
+	} catch {
+		emitEvent("system", `Transcription error on ${device.label}/${channelId}`);
+	}
+}
+
 function handleTranscriptionAudio(payload: Extract<ClientMessage, { type: "transcribe_audio" }>["payload"]): void {
 	const device = ensureDevice(payload.id);
 	if (!device) {
@@ -840,52 +892,67 @@ function handleTranscriptionAudio(payload: Extract<ClientMessage, { type: "trans
 		relayAudioChunk(payload.id, payload.channelId, payload.sampleRate || 16000, payload.audio);
 	}
 
-	const assignedUser = ensureUser(device.userId);
-	if (assignedUser && !assignedUser.permissions.transcriptionChannelIds.includes(payload.channelId)) {
-		console.warn(`[Transcription] User ${assignedUser.name} is not allowed to transcribe ${payload.channelId}`);
+	if (!transcriptionWanted(device, payload.channelId)) {
 		return;
 	}
+	transcribePcm(device, payload.channelId, payload.sampleRate || 16000, Buffer.from(payload.audio, "base64"));
+}
 
-	const selected = device.transcriptionChannelIds || [];
-	if (!selected.includes(payload.channelId)) {
-		console.warn(`[Transcription] Channel ${payload.channelId} not in transcription list for ${device.label}. Enabled channels: ${selected.join(", ")}`);
-		return;
+// ── Listening in on the WebRTC path ──────────────────────────────────────────
+// A station that talks over WebRTC sends Opus, not the PCM the recognizer and
+// the PCM-only listeners need. The core consumes it itself and decodes.
+const opusDecoders = new OpusDecoders();
+
+/** Recipients that are connected but cannot receive over WebRTC. */
+function pcmOnlyRecipients(senderDeviceId: string, channelId: string): string[] {
+	const connected = new Set(wsDeviceMap.values());
+	return talkRecipients(state, senderDeviceId, channelId).filter(
+		(id) => connected.has(id) && !mediaEngine?.canReceive(id),
+	);
+}
+
+function tapWanted(deviceId: string): boolean {
+	const device = ensureDevice(deviceId);
+	const channelId = device?.talkChannelId;
+	if (!device || !channelId || !opusDecoders.available) return false;
+	return transcriptionWanted(device, channelId) || pcmOnlyRecipients(deviceId, channelId).length > 0;
+}
+
+function handleTappedRtp(deviceId: string, packet: Buffer): void {
+	const device = ensureDevice(deviceId);
+	const channelId = device?.talkChannelId;
+	if (!device || !channelId) return;
+	const pcm = opusDecoders.decodeRtp(deviceId, packet);
+	if (!pcm || pcm.length === 0) return;
+	const fallback = pcmOnlyRecipients(deviceId, channelId);
+	if (fallback.length > 0) {
+		sendToDevices(fallback, {
+			type: "audio_chunk",
+			payload: { fromDeviceId: deviceId, channelId, sampleRate: TAP_SAMPLE_RATE, audio: pcm.toString("base64") },
+		});
 	}
-
-	const recognizer = ensureRecognizer(payload.id, payload.channelId, payload.sampleRate || 16000);
-	if (!recognizer) {
-		if (!voskWarningEmitted && voskRuntime.disabledReason) {
-			voskWarningEmitted = true;
-			console.warn(`[Vosk] Not available: ${voskRuntime.disabledReason}`);
-			emitEvent("system", `Transcription disabled: ${voskRuntime.disabledReason}`);
-		}
-		return;
+	if (transcriptionWanted(device, channelId)) {
+		tappedChannel.set(deviceId, channelId);
+		transcribePcm(device, channelId, TAP_SAMPLE_RATE, pcm);
 	}
+}
 
-	const pcm = Buffer.from(payload.audio, "base64");
-	if (pcm.length === 0) {
-		return;
-	}
+/** deviceId -> channel whose recognizer still holds an unfinished line */
+const tappedChannel = new Map<string, string>();
 
+/** The talk is over: what the recognizer has so far is the line. */
+function handleTapEnd(deviceId: string): void {
+	opusDecoders.drop(deviceId);
+	const channelId = tappedChannel.get(deviceId);
+	tappedChannel.delete(deviceId);
+	const device = ensureDevice(deviceId);
+	const recognizer = channelId ? voskRuntime.recognizers.get(recognizerKey(deviceId, channelId)) : undefined;
+	if (!device || !channelId || !recognizer) return;
 	try {
-		const isFinal = Boolean(recognizer.acceptWaveform(pcm));
-		if (!isFinal) {
-			return;
-		}
-
-		const text = parseVoskText(recognizer.result());
-		if (!text) {
-			return;
-		}
-
-		const channelName = state.channels[payload.channelId]?.name || payload.channelId;
-		transcriptLog.add({ id: randomUUID(), ts: now(), kind: "line", channelId: payload.channelId, channelName, sender: device.label, text });
-		emitEvent("transcript", `[${channelName}] ${device.label}: ${text}`);
-		const hit = { channelId: payload.channelId, channelName, sender: device.label, text, ts: now() };
-		runKeywordRules(hit);
-		runCaptionFeed(hit);
+		const text = parseVoskText(recognizer.finalResult());
+		if (text) emitTranscriptLine(device, channelId, text);
 	} catch {
-		emitEvent("system", `Transcription error on ${device.label}/${payload.channelId}`);
+		emitEvent("system", `Transcription error on ${device.label}/${channelId}`);
 	}
 }
 
@@ -2270,6 +2337,7 @@ initializeState()
 				port: MEDIA_PORT,
 				talkOf: (deviceId) => activeTalk(state, deviceId),
 				notify: (deviceId, message) => sendToDevices([deviceId], message),
+				tap: { wanted: tapWanted, onRtp: handleTappedRtp, onEnd: handleTapEnd },
 				log: (text) => emitEvent("system", text),
 			});
 			mediaEngine = started.engine;

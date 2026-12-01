@@ -33,6 +33,12 @@ export interface MediaEngineOptions {
 	/** What the device is sending right now and who may hear it. */
 	talkOf(deviceId: string): ActiveTalk | null;
 	notify(deviceId: string, message: MediaNotification): void;
+	/** The core listens in on a talking station (transcription, PCM fallback). */
+	tap?: {
+		wanted(deviceId: string): boolean;
+		onRtp(deviceId: string, packet: Buffer): void;
+		onEnd(deviceId: string): void;
+	};
 	log?(text: string): void;
 }
 
@@ -58,6 +64,9 @@ export class MediaEngine {
 	private readonly peers = new Map<string, Peer>();
 	/** producerId -> recipient deviceId -> channelId it was announced with */
 	private readonly announced = new Map<string, Map<string, string>>();
+	/** producerId -> the core's own consumer */
+	private readonly taps = new Map<string, ms.Consumer>();
+	private direct?: ms.DirectTransport;
 	private queue: Promise<unknown> = Promise.resolve();
 	private closed = false;
 
@@ -200,6 +209,7 @@ export class MediaEngine {
 		if (peer?.producer === producer) peer.producer = undefined;
 		const recipients = this.announced.get(producer.id);
 		this.announced.delete(producer.id);
+		this.untap(deviceId, producer.id);
 		for (const recipientId of recipients?.keys() ?? []) {
 			this.peers.get(recipientId)?.consumers.delete(producer.id);
 			this.opts.notify(recipientId, { type: "media_producer_closed", payload: { producerId: producer.id } });
@@ -230,8 +240,11 @@ export class MediaEngine {
 				// Silent. Consumers stay: nothing flows while the producer is paused,
 				// and the next talk to the same listeners starts without a round trip.
 				if (!producer.paused) await producer.pause();
+				this.untap(deviceId, producer.id);
 				continue;
 			}
+			if (this.opts.tap?.wanted(deviceId)) await this.tap(deviceId, producer);
+			else this.untap(deviceId, producer.id);
 			const recipients = this.announced.get(producer.id) ?? new Map<string, string>();
 			this.announced.set(producer.id, recipients);
 			const wanted = new Set(talk.recipients);
@@ -258,6 +271,22 @@ export class MediaEngine {
 		}
 	}
 
+	private async tap(deviceId: string, producer: ms.Producer): Promise<void> {
+		if (this.taps.has(producer.id)) return;
+		this.direct ??= await this.router.createDirectTransport();
+		const consumer = await this.direct.consume({ producerId: producer.id, rtpCapabilities: this.router.rtpCapabilities });
+		this.taps.set(producer.id, consumer);
+		consumer.on("rtp", (packet) => this.opts.tap?.onRtp(deviceId, packet));
+	}
+
+	private untap(deviceId: string, producerId: string): void {
+		const consumer = this.taps.get(producerId);
+		if (!consumer) return;
+		this.taps.delete(producerId);
+		consumer.close();
+		this.opts.tap?.onEnd(deviceId);
+	}
+
 	removePeer(deviceId: string): Promise<void> {
 		return this.run(async () => {
 			const peer = this.peers.get(deviceId);
@@ -271,13 +300,20 @@ export class MediaEngine {
 	}
 
 	/** For status and tests. */
-	snapshot(): Array<{ deviceId: string; producing: boolean; paused: boolean; consuming: string[] }> {
+	snapshot(): Array<{ deviceId: string; producing: boolean; paused: boolean; tapped: boolean; receiving: boolean; consuming: string[] }> {
 		return [...this.peers].map(([deviceId, peer]) => ({
 			deviceId,
 			producing: Boolean(peer.producer),
 			paused: peer.producer?.paused ?? true,
+			tapped: Boolean(peer.producer && this.taps.has(peer.producer.id)),
+			receiving: Boolean(peer.recv),
 			consuming: [...peer.consumers.keys()],
 		}));
+	}
+
+	/** Whether the station can receive over WebRTC. The others need the PCM fallback. */
+	canReceive(deviceId: string): boolean {
+		return Boolean(this.peers.get(deviceId)?.recv);
 	}
 
 	producerIdOf(deviceId: string): string | undefined {

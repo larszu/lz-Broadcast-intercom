@@ -32,6 +32,7 @@ const OPUS = {
 let engine: MediaEngine;
 let port: number;
 const told: Array<{ to: string; message: MediaNotification }> = [];
+const tap = { on: false, ended: [] as string[] };
 const toldTo = (id: string) => told.filter((item) => item.to === id).map((item) => item.message.type);
 
 before(async () => {
@@ -41,6 +42,7 @@ before(async () => {
 		port,
 		talkOf: (id) => activeTalk(state, id),
 		notify: (to, message) => told.push({ to, message }),
+		tap: { wanted: () => tap.on, onRtp: () => {}, onEnd: (id) => tap.ended.push(id) },
 	});
 	assert.equal(started.status.engine, "mediasoup", JSON.stringify(started.status));
 	engine = started.engine!;
@@ -133,4 +135,35 @@ test("requests are validated", async () => {
 	await engine.request("x", "create_transport", { direction: "send" });
 	await assert.rejects(engine.request("x", "produce", { kind: "video", rtpParameters: OPUS }), /Only audio/);
 	await assert.rejects(engine.request("x", "connect_transport", { transportId: "other" }), /Transport not found/);
+});
+
+test("the core listens in only while a station talks and it is wanted", async () => {
+	state.devices = { t: device("t", ["ch1"]) };
+	await engine.request("t", "create_transport", { direction: "send" });
+	await engine.request("t", "produce", { kind: "audio", rtpParameters: OPUS });
+	const t = () => engine.snapshot().find((item) => item.deviceId === "t")!;
+
+	tap.on = true;
+	await engine.sync();
+	assert.equal(t().tapped, false, "silent: nothing to listen to");
+
+	state.devices.t.talkChannelId = "ch1";
+	await engine.sync();
+	assert.equal(t().tapped, true);
+
+	tap.on = false;
+	await engine.sync();
+	assert.equal(t().tapped, false);
+	assert.deepEqual(tap.ended, ["t"]);
+
+	tap.on = true;
+	await engine.sync();
+	state.devices.t.talkChannelId = undefined;
+	await engine.sync();
+	assert.deepEqual(tap.ended, ["t", "t"], "talk off ends the tap, so the last line can be flushed");
+
+	state.devices.t.talkChannelId = "ch1";
+	await engine.sync();
+	await engine.removePeer("t");
+	assert.deepEqual(tap.ended, ["t", "t", "t"]);
 });
