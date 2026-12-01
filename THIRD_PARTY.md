@@ -8,6 +8,8 @@
 | opusscript (libopus) | MIT / BSD-3-Clause | npm-Abhängigkeit | Opus-Dekoder für Mitschrift |
 | bonjour-service | MIT | npm-Abhängigkeit | mDNS-Ankündigung |
 
+Jede ausgelieferte Fassung trägt die Lizenztexte mit: `scripts/build-licenses.mjs` erzeugt bei jedem Build `open-source-licenses.txt` aus den tatsächlich installierten Paketen (Setup → Settings & Logs → Open-source licences, auch in der Desktop-App). Electron, Chromium und Node.js liegen mit ihren Hinweisen neben der Anwendung.
+
 `npm run license:check` prüft bei jedem CI-Lauf alle ausgelieferten npm-Pakete und die Cargo-Lockfiles unter `vendor/`.
 
 Weitere npm-/Cargo-Abhängigkeiten stehen mit ihrer Lizenz in den jeweiligen Lockfiles. Aufgenommen werden nur freizügige Lizenzen und MPL-2.0 auf Dateiebene (LICENSE, Punkt 6). GPL/AGPL-Code wird nicht eingebunden.

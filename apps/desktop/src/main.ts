@@ -37,6 +37,14 @@ const webDist = app.isPackaged
 // Beschreibbares Datenverzeichnis. Das gepackte asar ist read-only, also
 // gehoeren configs/ und models/ in den userData-Pfad des Betriebssystems.
 const dataDir = path.join(app.getPath("userData"), "data");
+// The media engine's worker. A universal macOS app carries one per
+// architecture; the one for the running process is used.
+const workerBin = path.join(
+	app.isPackaged ? process.resourcesPath : __dirname,
+	"workers",
+	`${process.platform}-${process.arch}`,
+	process.platform === "win32" ? "mediasoup-worker.exe" : "mediasoup-worker",
+);
 
 // Token der Geraetebibliothek (devices.zumpelars.de). Liegt nur
 // verschluesselt auf der Platte — `safeStorage` nimmt Schluesselbund bzw.
@@ -89,6 +97,7 @@ function startServer(): void {
 			PORT: String(PORT),
 			INTERCOM_DATA_DIR: dataDir,
 			WEB_DIST: webDist,
+			...(existsSync(workerBin) ? { MEDIASOUP_WORKER_BIN: workerBin } : {}),
 			NODE_ENV: "production",
 		},
 	});
