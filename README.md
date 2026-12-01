@@ -38,6 +38,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Keyword rules** (Setup → Automation) — a word or phrase in a transcript line sends an **OSC** message (UDP; address, then text, channel, speaker, keyword as strings) or a **webhook** (POST JSON), optionally only for one channel; whole words only, at most once per second per rule, a *Test* button sends a sample line. Stored in the show config; REST under `/api/automation/rules`
 - **Live captions** (Setup → Automation) — every transcript line of all or chosen channels goes out immediately as one **OSC** message, by default `/lzvm/caption s:text` to [LZ Vision Mixer](https://github.com/larszu/lz-vision-mixer) (`127.0.0.1:4210`), which shows it in its captions graphic; optionally as "Speaker: text" and with a layer number as a second `i` argument; at most 10 lines per second, a *Test* button sends a sample caption. Stored in the show config; REST `GET`/`PATCH /api/automation/captions`, `POST /api/automation/captions/test`
 - **Plugin Bridge** — optional VST/audio plugin integration via WebSocket
+- **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. Optional like Vosk — without it the core stays on PCM over WebSocket; `GET /api/media/status` says which path is active. The browser clients still send PCM over WebSocket until they are moved over ([#49](https://github.com/larszu/lz-Broadcast-intercom/issues/49))
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
 - **Intercom plan import** — reads the vendor-neutral `avplan-intercom` file the AV Planner Suite exports: conferences, stations, and talk/listen kept apart. Merged by name, never deleting ([details](docs/plan-import.md))
@@ -108,6 +109,8 @@ Broadcast-intercom/
 │   └── web/               React + Vite 6 operator UI (dev port 5200)
 ├── packages/
 │   └── shared/            Common TypeScript types (shared between server & web)
+├── vendor/
+│   └── talktome/          Apache-2.0 material and origin record (see License)
 ├── companion-module/      Bitfocus Companion module for Stream Deck control
 ├── scripts/
 │   └── smoke-test.mjs     Headless REST + WebSocket functional test
@@ -117,7 +120,7 @@ Broadcast-intercom/
 ```
 
 **Tech stack:**
-- Runtime: Node 20 (via [fnm](https://github.com/Schniz/fnm); `.node-version` pins 20)
+- Runtime: Node 22 (via [fnm](https://github.com/Schniz/fnm); `.node-version` pins 22 — mediasoup needs it)
 - Server: Express 4, `ws` WebSocket library, `tsx` for TypeScript execution
 - Frontend: React 19, Vite 6, CSS-only styling (no CSS framework)
 - HTTPS: the core serves the same UI over TLS on port 4443 with a certificate it
@@ -133,7 +136,7 @@ Broadcast-intercom/
 
 ```powershell
 winget install Schniz.fnm
-fnm install 20
+fnm install 22
 fnm use 20
 # Optional — only needed for HTTPS / microphone access on a LAN:
 winget install FiloSottile.mkcert
@@ -297,6 +300,14 @@ endpoint (PTT / mute / volume / emergency, including error paths), config
 persistence, and the WebSocket lifecycle (device registration, talk events,
 direct-call temporary channels).
 
+The media engine is tested against a real mediasoup worker, without a browser
+or an audio device — who is told about a talker, who may consume, and that a
+listener who leaves is cut on the server:
+
+```bash
+npm test
+```
+
 The device library connection is checked without a server or browser:
 
 ```bash
@@ -382,6 +393,7 @@ pushes `state` / `event` messages on every change.
 | `direct_call` | `{ fromDeviceId, toUserId }` |
 | `direct_call_end` | `{ tempChannelId }` |
 | `transcribe_audio` | `{ id, channelId, sampleRate, audio }` |
+| `media_request` | `{ requestId, method, data? }` — WebRTC signalling for the station this socket registered as. Methods: `capabilities`, `create_transport { direction: "send" \| "recv" }`, `connect_transport { transportId, dtlsParameters }`, `produce { kind: "audio", rtpParameters }` (created paused; the core resumes it while the station talks), `consume { producerId, rtpCapabilities }` (refused unless the station is a recipient right now), `resume_consumer { consumerId }` |
 
 **Server → Client:**
 
@@ -392,6 +404,10 @@ pushes `state` / `event` messages on every change.
 | `audio_chunk` | `{ fromDeviceId, channelId, sampleRate, audio }` |
 | `temp_channel_opened` | `TemporaryChannel` |
 | `temp_channel_closed` | `{ tempChannelId }` |
+| `media_status` | `{ engine: "mediasoup", port, addresses }` or `{ engine: "ws-pcm", reason }` — once after connecting |
+| `media_response` | `{ requestId, ok, data?, error? }` |
+| `media_producer` | `{ producerId, fromDeviceId, channelId, kind }` — a station this device may hear is talking |
+| `media_producer_closed` | `{ producerId }` — gone, or this device may no longer hear it |
 
 ### REST endpoints
 
@@ -411,6 +427,7 @@ pushes `state` / `event` messages on every change.
 | PATCH | `/api/devices/:id/audio` | Update device audio settings |
 | PATCH | `/api/devices/:id/user` | Assign device to user |
 | GET | `/api/sessions` | Active WebSocket sessions |
+| GET | `/api/media/status` | Active audio path (`mediasoup` or `ws-pcm` with the reason) and the stations with media |
 | POST | `/api/control/action` | Companion control action |
 | PATCH | `/api/matrix` | Set a matrix route (from → to on channel) |
 | GET/PATCH | `/api/audio/plugin-bridge` | Plugin bridge config |
@@ -439,6 +456,9 @@ Request body: `{ action, deviceId?, slotIndex? }`. Actions that target a device
 |---|---|---|
 | `PORT` | `4001` | Core HTTP/WebSocket port |
 | `MOCK_DEVICES` | – | Set to `1` to spawn simulated beltpacks (`npm run dev:mock`) |
+| `MEDIA_PORT` | `PORT + 1` (`4002`) | The one port for all WebRTC media, UDP and TCP — open it in the firewall |
+| `MEDIA_ANNOUNCED_IP` | – | Only behind NAT: the address clients reach the media port at. Unset, the core binds every LAN address it finds at start |
+| `INTERCOM_MEDIA` | – | Set to `0` to keep the core on PCM over WebSocket |
 | `INTERCOM_DATA_DIR` | `data/` next to the built server | Base dir for `configs/` + `models/`; the desktop app points this at the OS user-data dir |
 | `WEB_DIST` | `apps/web/dist` next to the built server | When present, the core serves the built web UI from here (same origin as the API); unset in dev, where Vite serves it |
 | `VOSK_MODEL_PATH` | `data/models/vosk-model-small-en-us-0.15` | Path to an unpacked Vosk model |
@@ -450,3 +470,5 @@ Request body: `{ action, deviceId?, slotIndex? }`. Actions that target a device
 ## License
 
 Proprietär — © 2026 Lars Zumpe, alle Rechte vorbehalten. Nutzung der veröffentlichten Builds ist kostenlos; Weiterverbreitung und abgeleitete Werke sind es nicht. Siehe [LICENSE](LICENSE).
+
+Ausgenommen ist `vendor/talktome/`: Material aus [talktome](https://github.com/thepoison606/talktome) von Daniel Jocher unter Apache-2.0 ([LICENSE](vendor/talktome/LICENSE), [NOTICE](vendor/talktome/NOTICE), Stand und Änderungen in [UPSTREAM.md](vendor/talktome/UPSTREAM.md)). Der Medienweg des Kerns folgt dem Aufbau von talktome, ohne dessen Quelltext zu übernehmen.

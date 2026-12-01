@@ -576,6 +576,15 @@ export type ClientMessage =
       payload: {
         tempChannelId: string;
       };
+    }
+  /**
+   * WebRTC signalling for the media engine. The station is the one this
+   * socket registered as. Methods: capabilities, create_transport,
+   * connect_transport, produce, consume, resume_consumer.
+   */
+  | {
+      type: "media_request";
+      payload: { requestId: string; method: string; data?: unknown };
     };
 
 export type ServerMessage =
@@ -599,7 +608,25 @@ export type ServerMessage =
   | {
       type: "temp_channel_closed";
       payload: { tempChannelId: string };
-    };
+    }
+  /** Which audio path the core offers. Sent once after connecting. */
+  | { type: "media_status"; payload: MediaStatus }
+  | {
+      type: "media_response";
+      payload: { requestId: string; ok: boolean; data?: unknown; error?: string };
+    }
+  /** A station this device may hear is talking: consume this producer. */
+  | {
+      type: "media_producer";
+      payload: { producerId: string; fromDeviceId: string; channelId: string; kind: "audio" | "video" };
+    }
+  /** The producer is gone or this device may no longer hear it. */
+  | { type: "media_producer_closed"; payload: { producerId: string } };
+
+/** Opus over WebRTC (mediasoup) or the older PCM over WebSocket. */
+export type MediaStatus =
+  | { engine: "mediasoup"; port: number; addresses: string[] }
+  | { engine: "ws-pcm"; reason: string };
 
 
 // ═══════════════════════════════════════════════════════════════════════════
