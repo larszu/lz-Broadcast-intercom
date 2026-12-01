@@ -24,6 +24,10 @@ module.exports = {
 	extraResources: [
 		{ from: "dist/server.cjs", to: "server.cjs" },
 		{ from: "../web/dist", to: "web" },
+		// The media engine's worker process, one folder per platform-arch.
+		{ from: "dist/workers", to: "workers" },
+		// Opus decoder for the transcript (JavaScript plus its .wasm).
+		{ from: "../../node_modules/opusscript", to: "node_modules/opusscript" },
 	],
 	// Kein natives Modul im Paket (der Kern ist ein einzelnes gebuendeltes .cjs,
 	// vosk bleibt extern), also nichts zu rebuilden. Das spart auf jedem
@@ -46,6 +50,10 @@ module.exports = {
 		],
 		artifactName: "${productName}-${version}-${arch}.${ext}",
 		icon: "build/icon.png",
+		// The media workers are single-architecture binaries that are the same
+		// files in both halves of the universal build; say so, or the merge
+		// refuses them.
+		x64ArchFiles: "Contents/Resources/workers/**",
 		// Ad-hoc-Signatur: arm64-macOS laedt vollstaendig unsignierte Binaries
 		// nicht, die Platzhalter-Signatur "-" genuegt der OS-Pruefung. Der Nutzer
 		// sieht beim ersten Start weiter den "unbekannter Entwickler"-Dialog und

@@ -54,6 +54,7 @@ export function HostSettings() {
         <p className="aboutLine">{t.appTitle}</p>
         <p className="aboutLine muted">{t.aboutVersion} {__APP_VERSION__}</p>
         <p className="aboutLine muted">{t.aboutCompany}</p>
+        <p className="aboutLine"><a className="licencesLink" href="/open-source-licenses.txt" target="_blank" rel="noreferrer">{t.aboutLicences}</a></p>
       </div>
     </div>
   );

@@ -24,7 +24,29 @@ permissions:
   contents: write
 
 jobs:
+  # mediasoup liefert fuer Intel-Macs keinen fertigen Worker. Auf einem
+  # Intel-Runner baut `npm ci` ihn aus dem Quelltext; die macOS-App nimmt ihn
+  # als zweite Architektur mit, sonst haette sie auf Intel-Macs keinen Ton.
+  worker-mac-x64:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: mediasoup mit Worker aus dem Quelltext
+        run: npm ci
+      - name: Worker ist da und ist x86_64
+        run: file node_modules/mediasoup/worker/out/Release/mediasoup-worker | tee /dev/stderr | grep -q x86_64
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mediasoup-worker-darwin-x64
+          path: node_modules/mediasoup/worker/out/Release/mediasoup-worker
+          if-no-files-found: error
+
   build:
+    needs: worker-mac-x64
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +67,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          # Node 22 wie in der CI. electron-builder 25 + electron 33 + vite 6
+          # Node 22 wie in der CI. electron-builder 26 + electron 45 + vite 6
           # laufen darauf; der Build-Host braucht nur ein modernes Node, die im
           # Paket ausgelieferte Node-Runtime bringt Electron selbst mit.
           node-version: '22'
@@ -76,6 +98,17 @@ jobs:
       - name: Build desktop bundle (main + server)
         run: npm run build -w @broadcast/desktop
 
+      - name: Intel-Worker holen (macOS)
+        if: matrix.name == 'macos'
+        uses: actions/download-artifact@v7
+        with:
+          name: mediasoup-worker-darwin-x64
+          path: apps/desktop/dist/workers/darwin-x64
+
+      - name: Intel-Worker ausfuehrbar machen (macOS)
+        if: matrix.name == 'macos'
+        run: chmod 755 apps/desktop/dist/workers/darwin-x64/mediasoup-worker && ls -l apps/desktop/dist/workers/*
+
       - name: Package with electron-builder
         # bash auf JEDEM OS erzwingen. Die Windows-Standardshell pwsh hat beim
         # Cable Planner electron-builders Ausgabe UND Exit-Code verschluckt: der
@@ -96,6 +129,17 @@ jobs:
           CLI="$(node -e "console.log(require.resolve('electron-builder/cli.js'))")"
           echo "electron-builder cli: $CLI"
           node "$CLI" --config electron-builder.js ${{ matrix.build_args }} --publish never
+
+      # Das Paket kann gebaut sein und trotzdem ohne Ton starten: der Worker
+      # des Medienwegs ist eine eigene Binaerdatei je Plattform und
+      # Architektur. Gestartet wird deshalb die GEPACKTE App.
+      - name: Gepackte App startet mit Medienweg
+        shell: bash
+        run: node apps/desktop/check-packaged.mjs
+
+      - name: Auch die Intel-Haelfte der macOS-App (Rosetta)
+        if: matrix.name == 'macos'
+        run: softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true; node apps/desktop/check-packaged.mjs --arch x64
 
       - name: List release/ contents
         # Macht im Log sichtbar, wenn electron-builder keine Artefakte erzeugt

@@ -11,9 +11,9 @@
     "dist": "npm run build && electron-builder --config electron-builder.js"
   },
   "devDependencies": {
-    "electron": "33.4.11",
-    "electron-builder": "^25.1.8",
-    "esbuild": "^0.24.2"
+    "electron": "45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.12"
   },
   "license": "UNLICENSED"
 }
