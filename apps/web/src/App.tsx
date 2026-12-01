@@ -14,7 +14,7 @@ import signet from "./assets/brand/lzm_signet_offwhite_tally.svg";
 type Page = "monitor" | "setup";
 
 export default function App() {
-  const { state, setState, events, connected, sendWs, api, setAudioChunkHandler } = useIntercomStore();
+  const { state, setState, events, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
   const isClientMode = searchParams.get("mode") === "client"
@@ -78,7 +78,7 @@ export default function App() {
 
 
   if (isClientMode) {
-    return <PhoneClient state={state} sendWs={sendWs} connected={connected} setAudioChunkHandler={setAudioChunkHandler} />;
+    return <PhoneClient state={state} sendWs={sendWs} connected={connected} setAudioChunkHandler={setAudioChunkHandler} connection={connection} mediaStatus={mediaStatus} setMediaHandler={setMediaHandler} />;
   }
 
   if (showStart) {

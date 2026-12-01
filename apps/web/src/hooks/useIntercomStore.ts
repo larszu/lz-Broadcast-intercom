@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CoreState, EventItem, ServerMessage } from "@broadcast/shared";
+import type { CoreState, EventItem, MediaStatus, ServerMessage } from "@broadcast/shared";
 
 export type AudioChunkPayload = Extract<ServerMessage, { type: "audio_chunk" }>["payload"];
+export type MediaMessage = Extract<ServerMessage, { type: "media_response" | "media_producer" | "media_producer_closed" }>;
 
 const emptyState: CoreState = {
   activeConfig: { name: "—", updatedAt: 0 },
@@ -28,6 +29,11 @@ export function useIntercomStore() {
   const [state, setState] = useState<CoreState>(emptyState);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [connected, setConnected] = useState(false);
+  // Counts sockets: whatever was registered on the previous one is gone on
+  // the server and has to be sent again.
+  const [connection, setConnection] = useState(0);
+  const [mediaStatus, setMediaStatus] = useState<MediaStatus | null>(null);
+  const mediaHandlerRef = useRef<((m: MediaMessage) => void) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const audioChunkHandlerRef = useRef<((p: AudioChunkPayload) => void) | null>(null);
 
@@ -44,6 +50,10 @@ export function useIntercomStore() {
     },
     [],
   );
+
+  const setMediaHandler = useCallback((fn: ((m: MediaMessage) => void) | null) => {
+    mediaHandlerRef.current = fn;
+  }, []);
 
   async function api<T = unknown>(
     method: "GET" | "POST" | "PATCH" | "DELETE",
@@ -73,6 +83,7 @@ export function useIntercomStore() {
       ws.onopen = () => {
         attempt = 0;
         setConnected(true);
+        setConnection((n) => n + 1);
       };
       ws.onclose = () => {
         setConnected(false);
@@ -93,6 +104,12 @@ export function useIntercomStore() {
         if (msg.type === "audio_chunk") {
           audioChunkHandlerRef.current?.(msg.payload);
         }
+        if (msg.type === "media_status") {
+          setMediaStatus(msg.payload);
+        }
+        if (msg.type === "media_response" || msg.type === "media_producer" || msg.type === "media_producer_closed") {
+          mediaHandlerRef.current?.(msg);
+        }
       };
     };
     connect();
@@ -103,5 +120,5 @@ export function useIntercomStore() {
     };
   }, []);
 
-  return { state, setState, events, connected, sendWs, api, setAudioChunkHandler };
+  return { state, setState, events, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler };
 }

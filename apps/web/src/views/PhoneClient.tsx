@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CoreState } from "@broadcast/shared";
+import type { CoreState, MediaStatus } from "@broadcast/shared";
 import { useLang, type Strings } from "../i18n";
 import { PttSlider } from "./PttSlider";
 import { useAudioPlayback } from "../hooks/useAudioPlayback";
-import type { AudioChunkPayload } from "../hooks/useIntercomStore";
+import { useWebRtcAudio } from "../hooks/useWebRtcAudio";
+import type { AudioChunkPayload, MediaMessage } from "../hooks/useIntercomStore";
 import { downsampleToInt16, int16ToBase64, mikrofonPegel } from "../lib/audio";
 
 const TRANSCRIPTION_SAMPLE_RATE = 16000;
@@ -32,10 +33,13 @@ interface Props {
   state: CoreState;
   sendWs: (msg: unknown) => void;
   connected: boolean;
+  connection: number;
+  mediaStatus: MediaStatus | null;
+  setMediaHandler: (fn: ((m: MediaMessage) => void) | null) => void;
   setAudioChunkHandler: (fn: ((p: AudioChunkPayload) => void) | null) => void;
 }
 
-export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler }: Props) {
+export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, connection, mediaStatus, setMediaHandler }: Props) {
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
   const forcedClientId = searchParams.get("deviceId")?.trim() || "";
@@ -68,6 +72,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler }: 
   const myUser = myDevice?.userId ? state.users[myDevice.userId] : undefined;
   const [activeChannel, setActiveChannel] = useState("");
   const [talking, setTalking] = useState(false);
+  const [registeredOn, setRegisteredOn] = useState(0);
   const [listenChannels, setListenChannels] = useState<Set<string>>(new Set());
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [inputDevice, setInputDevice] = useState("");
@@ -118,6 +123,24 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler }: 
     && "setSinkId" in HTMLMediaElement.prototype;
 
   useAudioPlayback(setAudioChunkHandler, listenChannels);
+  // Revoked by the admin: do not register; once restored, the key changes
+  // and the beltpack registers again by itself.
+  const revoked = Boolean(state.revokedDeviceIds?.includes(clientId.current));
+  const micTrack = useMemo(() => stream?.getAudioTracks()[0] ?? null, [stream]);
+  const rtc = useWebRtcAudio({
+    session: connection > 0 && registeredOn === connection && !revoked ? connection : null,
+    mediaStatus,
+    sendWs,
+    setMediaHandler,
+    micTrack,
+    // Also when the core says so: a Companion key can open this station's talk.
+    talking: talking || Boolean(myDevice?.talkChannelId),
+    volumeFor: () => 1,
+    outputDeviceId: outputDevice || undefined,
+  });
+  // Over WebRTC the core hears the talk itself; no PCM goes up the WebSocket.
+  const rtcSendingRef = useRef(false);
+  rtcSendingRef.current = rtc.sending;
 
   useEffect(() => {
     if (!forcedClientId) {
@@ -228,18 +251,18 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler }: 
     };
   }, []);
 
-  // Revoked by the admin: do not register; once restored, the key changes
-  // and the beltpack registers again by itself.
-  const revoked = Boolean(state.revokedDeviceIds?.includes(clientId.current));
 
   useEffect(() => {
-    if (channels.length === 0) return;
+    if (channels.length === 0 || connection === 0) return;
     const channelIds = channels.map((ch) => ch.id).sort();
-    // Deduplicate: only re-register when params actually change
-    const key = `${channelIds.join(",")}|${clientLabel}|${resolvedUserId}|${revoked}`;
+    // Deduplicate: only re-register when params actually change. The socket
+    // is one of them: after a reconnect the core no longer knows which
+    // socket this beltpack is on, and it would hear nothing.
+    const key = `${channelIds.join(",")}|${clientLabel}|${resolvedUserId}|${revoked}|${connection}`;
     if (lastRegisteredKeyRef.current === key) return;
     lastRegisteredKeyRef.current = key;
     if (revoked) return;
+    setRegisteredOn(connection);
     console.log(`[PhoneClient.register] Registering device: id=${clientId.current}, label=${clientLabel}, channels=${channelIds.join(",")}`);
     sendWs({
       type: "register_device",
@@ -256,7 +279,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler }: 
     if (resolvedUserId) {
       sendWs({ type: "set_user", payload: { id: clientId.current, userId: resolvedUserId } });
     }
-  }, [channels, clientLabel, resolvedUserId, sendWs, revoked]);
+  }, [channels, clientLabel, resolvedUserId, sendWs, revoked, connection]);
 
   useEffect(() => {
     const listen = myDevice?.listenChannelIds || [];
@@ -327,6 +350,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler }: 
       processorRef.current = processor;
 
       processor.onaudioprocess = (event) => {
+        if (rtcSendingRef.current) return;
         const channelId = activeChannelRef.current;
         if (!channelId) {
           console.warn("[PhoneClient.processor] No active channel set – audio dropped. Did you click a channel?");
@@ -529,7 +553,10 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler }: 
             setSetupUserId(resolvedUserId);
             setSetupDone(false);
           }} title={t.settings}>⚙</button>
-          <span className={`phoneConn ${connected ? "on" : "off"}`}>{connected ? t.online : t.offline}</span>
+          <span
+            className={`phoneConn ${connected ? "on" : "off"}`}
+            title={mediaStatus ? (rtc.receiving ? t.audioPathWebrtc : t.audioPathPcm) : undefined}
+          >{connected ? t.online : t.offline}</span>
         </div>
       </header>
 
