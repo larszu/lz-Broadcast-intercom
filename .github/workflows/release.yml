@@ -40,7 +40,8 @@ jobs:
       - name: Worker ist da und ist x86_64
         run: file node_modules/mediasoup/worker/out/Release/mediasoup-worker | tee /dev/stderr | grep -q x86_64
       - name: Worker startet auf Intel
-        run: node -e "require('mediasoup').createWorker().then(async (w) => { await w.createRouter({ mediaCodecs: [] }); console.log('worker ok'); w.close(); })"
+        run: |
+          node -e "require('mediasoup').createWorker().then(async (w) => { await w.createRouter({ mediaCodecs: [] }); console.log('worker ok'); w.close(); })"
       - uses: actions/upload-artifact@v6
         with:
           name: mediasoup-worker-darwin-x64
