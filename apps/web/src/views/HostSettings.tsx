@@ -1,9 +1,17 @@
+import { useState } from "react";
 import { useLang, type Lang } from "../i18n";
 import { DeviceLibrarySettings } from "./DeviceLibrarySettings";
 import hauptlogo from "../assets/brand/lzm_hauptlogo_offwhite.svg";
 
 export function HostSettings() {
   const { t, lang, setLang } = useLang();
+  // In clear only in this answer; kept nowhere in the browser.
+  const [controlKey, setControlKey] = useState("");
+
+  async function issueControlKey() {
+    const res = await fetch("/api/admin/control-key", { method: "POST" });
+    setControlKey(res.ok ? (await res.json()).key : "");
+  }
 
   return (
     <div className="viewPanel">
@@ -32,6 +40,12 @@ export function HostSettings() {
             {" "}{t.settingsLanguageDe}
           </label>
         </div>
+      </div>
+      <div className="softSection">
+        <h3>{t.controlKeyTitle}</h3>
+        <p className="softHint">{t.controlKeyIntro}</p>
+        <button className="controlKeyBtn" onClick={() => { void issueControlKey(); }}>{t.controlKeyBtn}</button>
+        {controlKey && <p className="softHint controlKeyShown">{t.controlKeyShown} <code>{controlKey}</code></p>}
       </div>
       <DeviceLibrarySettings />
       <div className="softSection">

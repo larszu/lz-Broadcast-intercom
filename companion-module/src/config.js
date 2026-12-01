@@ -29,6 +29,16 @@ export const configFields = [
 		max: 65535,
 	},
 	{
+		type: 'textinput',
+		id: 'apiKey',
+		label: 'Control key',
+		width: 12,
+		default: '',
+		tooltip:
+			'Created in the core under Setup → Settings & Logs → Companion control key. ' +
+			'Without it the core refuses key presses (HTTP 401).',
+	},
+	{
 		type: 'number',
 		id: 'pollInterval',
 		label: 'State poll fallback (ms)',

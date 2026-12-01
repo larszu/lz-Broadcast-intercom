@@ -4,6 +4,7 @@ import { useIntercomStore } from "./hooks/useIntercomStore";
 import { StartScreen } from "./views/StartScreen";
 import { PhoneClient } from "./views/PhoneClient";
 import { FeedSource } from "./views/FeedSource";
+import { AdminGate, adminSignOut } from "./views/AdminGate";
 import { MonitorView } from "./views/MonitorView";
 import { ConfigView } from "./views/ConfigView";
 import { FirstStartWizard } from "./views/FirstStartWizard";
@@ -15,6 +16,13 @@ import signet from "./assets/brand/lzm_signet_offwhite_tally.svg";
 type Page = "monitor" | "setup";
 
 export default function App() {
+  const params = new URLSearchParams(window.location.search);
+  const isStation = params.get("mode") === "client" || ["phone", "web", "feed"].includes(params.get("client") || "");
+  // Beltpacks and feed sources come in by link; only the admin's side has a door.
+  return isStation ? <Console /> : <AdminGate><Console /></AdminGate>;
+}
+
+function Console() {
   const { state, setState, events, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
@@ -125,6 +133,7 @@ export default function App() {
           <button className="topBarBtn" onClick={saveConfig}>{t.configSave}</button>
           <button className="topBarBtn" onClick={() => setShowSaveAs((s) => !s)}>{t.configSaveAs}</button>
           <button className="topBarBtnIcon" title={t.configHelpTip} onClick={() => setShowWizard(true)}>?</button>
+          <button className="topBarBtn adminSignOut" onClick={() => { void adminSignOut(); }}>{t.adminSignOut}</button>
         </div>
       </header>
 

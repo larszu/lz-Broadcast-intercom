@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { randomUUID, X509Certificate } from "node:crypto";
 import { createRequire } from "node:module";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
@@ -17,6 +17,8 @@ import { MediaError, startMediaEngine, type MediaEngine, type MediaStatus } from
 import { ALL_CALL, activeTalk, talkRecipients, type ActiveTalk } from "./media/routing.js";
 import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { attachTalktomeCompat } from "./compat/talktome.js";
+import { AdminStore, attachAdmin } from "./auth.js";
+import { announceCore } from "./discovery.js";
 import { TRANSCRIPT_FORMATS, TranscriptLog, type TranscriptFormat } from "./transcriptLog.js";
 import {
 	CAPTION_MAX_PER_SECOND,
@@ -563,6 +565,11 @@ async function loadConfig(configName: string): Promise<CoreState> {
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Changing the system needs the admin (see auth.ts). Before every route.
+mkdirSync(DATA_DIR, { recursive: true });
+const adminStore = new AdminStore(DATA_DIR, process.env.INTERCOM_ADMIN_PASSWORD || undefined);
+attachAdmin(app, adminStore, (text) => emitEvent("system", text));
 
 // Statisches Web-UI ausliefern, wenn ein Build vorliegt (Produktions-/Desktop-
 // Fall). Muss VOR den /api-Routen stehen, schadet ihnen aber nicht: express
@@ -2576,6 +2583,17 @@ initializeState()
 			}
 		}
 
+		if (process.env.INTERCOM_MDNS !== "0") {
+			const stop = announceCore({
+				port: PORT,
+				tlsPort: TLS_AKTIV && tlsHosts.length > 0 ? TLS_PORT : null,
+				mediaPort: mediaStatus.engine === "mediasoup" ? mediaStatus.port : null,
+				fingerprint: tlsFingerprint,
+				name: process.env.INTERCOM_NAME || undefined,
+			});
+			process.once("exit", stop);
+		}
+
 		server.listen(PORT, () => {
 			// DIE ADRESSE, DIE MAN WEITERSAGEN KANN.
 			//
@@ -2610,6 +2628,10 @@ initializeState()
 			// Zertifikatswarnung beim ersten Aufruf dazugehoert und kein
 			// Fehler ist. Ohne diesen Satz klickt man sie weg und landet
 			// wieder auf HTTP.
+			if (!adminStore.configured) {
+				console.log("");
+				console.log("Noch kein Admin-Passwort gesetzt: die Oberflaeche fragt beim ersten Oeffnen danach.");
+			}
 			if (TLS_AKTIV && tlsHosts.length > 0) {
 				console.log("");
 				console.log("Fuer Beltpacks auf Handy/Tablet — nur hier gibt der Browser das Mikrofon frei:");

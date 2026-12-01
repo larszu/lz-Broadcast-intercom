@@ -65,6 +65,8 @@ export function useIntercomStore() {
       headers: { "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
+    // The admin session is over (or was never there): back to the door.
+    if (res.status === 401) window.dispatchEvent(new Event("lzi-admin-session-ended"));
     return (await res.json()) as T;
   }
 

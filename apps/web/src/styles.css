@@ -157,6 +157,13 @@ input:focus, select:focus, textarea:focus {
 .configList li:hover { background: var(--bg3); }
 .configList li span { color: var(--text2); font-size: 12px; }
 .errorText { color: var(--danger); margin-top: 8px; font-size: 12px; }
+.adminCard h2 { font-size: 1.1rem; margin: 20px 0 8px; }
+.adminCard label { display: block; margin-bottom: 12px; font-size: 13px; color: var(--text2); }
+.adminCard input { display: block; width: 100%; min-height: 40px; margin-top: 4px; }
+.adminCard button { margin-top: 12px; min-height: 40px; }
+.adminNetList { list-style: none; padding: 0; margin: 0 0 16px; }
+.adminNetList li { padding: 4px 0; }
+.adminFingerprint { display: block; word-break: break-all; font-size: 11px; margin-top: 4px; }
 
 /* ── APP SHELL ─────────────────────────────────────────── */
 .appLayout { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }

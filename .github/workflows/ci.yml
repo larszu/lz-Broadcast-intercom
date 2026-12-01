@@ -133,9 +133,14 @@ jobs:
       - name: Medienweg (Node-Tests)
         run: npm test
 
+      # GPL, AGPL, SSPL und unklare Lizenzen haben in dem, was ausgeliefert
+      # wird, nichts verloren (LICENSE, Punkt 6).
+      - name: Lizenzwaechter
+        run: npm run license:check
+
       - name: Kern starten
         run: |
-          MOCK_DEVICES=1 node apps/server/dist/index.js > /tmp/intercom.log 2>&1 &
+          MOCK_DEVICES=1 INTERCOM_ADMIN_PASSWORD=check-admin-password node apps/server/dist/index.js > /tmp/intercom.log 2>&1 &
           echo $! > /tmp/intercom.pid
 
       - name: Auf Bereitschaft warten
