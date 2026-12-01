@@ -40,9 +40,18 @@ DEUTSCH
    zur uneingeschränkten Nutzung des Beitrags.
 
 6. DRITTANBIETER-KOMPONENTEN
-   Die Software nutzt Bibliotheken Dritter, die weiterhin ihren eigenen
-   Lizenzen unterliegen. Diese Lizenz gilt ausschliesslich für die von
-   Lars Zumpe verfassten Bestandteile.
+   a) Die Software enthält und nutzt Software Dritter – als Bibliothek, als
+      Quelltext oder in bearbeiteter Form –, die weiterhin ihren eigenen
+      Lizenzen unterliegt. Diese Lizenz gilt ausschliesslich für die von
+      Lars Zumpe verfassten Bestandteile.
+   b) Zulässig ist die Aufnahme von Software unter freizügigen Lizenzen
+      (insbesondere Apache-2.0, MIT, BSD, ISC, Zlib, BSL-1.0) sowie unter
+      MPL-2.0 auf Dateiebene, jeweils mit den von dieser Lizenz verlangten
+      Hinweisen (LICENSE, NOTICE, Änderungsvermerk). Das gilt ausdrücklich
+      für den Quelltext von talktome (Apache-2.0) unter vendor/talktome und
+      für daraus abgeleitete Teile in apps/ und packages/.
+   c) Für jede Drittkomponente geht deren Lizenz für genau diese Teile vor.
+      Ein Verzeichnis steht in THIRD_PARTY.md bzw. vendor/*/NOTICE.
 
 7. KEINE GEWÄHRLEISTUNG
    DIE SOFTWARE WIRD OHNE JEDE GEWÄHRLEISTUNG BEREITGESTELLT, WEDER
@@ -57,6 +66,15 @@ DEUTSCH
 
 9. ANWENDBARES RECHT
    Es gilt das Recht der Bundesrepublik Deutschland.
+
+10. BEAUFTRAGTE ENTWICKLUNG
+   Personen und Werkzeuge (einschliesslich KI-Assistenten), die im Auftrag
+   von Lars Zumpe an der Software arbeiten, dürfen sie im Rahmen dieses
+   Auftrags bearbeiten, übersetzen, portieren, daraus abgeleitete Werke
+   erstellen (z. B. Apps für Android, iOS, Desktop, Firmware für eigene
+   Hardware), sie bauen und als offizielle Fassung veröffentlichen.
+   Punkt 3 gilt für diese Arbeiten nicht. Alle Rechte an den Ergebnissen
+   liegen bei Lars Zumpe.
 
 --------------------------------------------------------------------------
 ENGLISH (convenience translation; the German text prevails)
@@ -87,8 +105,17 @@ ENGLISH (convenience translation; the German text prevails)
    worldwide, royalty-free, sublicensable right to use it without
    restriction.
 
-6. THIRD-PARTY COMPONENTS remain under their own licences. This licence
-   covers only the parts authored by Lars Zumpe.
+6. THIRD-PARTY COMPONENTS. (a) The software contains and uses third-party
+   software – as libraries, as source code or in modified form – which
+   remains under its own licence; this licence covers only the parts
+   authored by Lars Zumpe. (b) Including software under permissive licences
+   (in particular Apache-2.0, MIT, BSD, ISC, Zlib, BSL-1.0) and under
+   MPL-2.0 at file level is permitted, with the notices those licences
+   require (LICENSE, NOTICE, change notes); this expressly covers the
+   talktome source (Apache-2.0) under vendor/talktome and parts derived
+   from it in apps/ and packages/. (c) For each third-party component its
+   licence prevails for exactly those parts; see THIRD_PARTY.md and
+   vendor/*/NOTICE.
 
 7. NO WARRANTY. THE SOFTWARE IS PROVIDED WITHOUT WARRANTY OF ANY KIND,
    EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY OR FITNESS FOR A PARTICULAR
@@ -99,6 +126,13 @@ ENGLISH (convenience translation; the German text prevails)
    remains unaffected.
 
 9. GOVERNING LAW is the law of the Federal Republic of Germany.
+
+10. COMMISSIONED DEVELOPMENT. Persons and tools (including AI assistants)
+   working on behalf of Lars Zumpe may, within that commission, modify,
+   translate and port the software, create derivative works (e.g. apps for
+   Android, iOS and desktop, firmware for own hardware), build it and
+   publish it as an official release. Section 3 does not apply to that
+   work. All rights in the results belong to Lars Zumpe.
 
 --------------------------------------------------------------------------
 Kontakt / Contact: Lars Zumpe — lars@zumpe.dev
