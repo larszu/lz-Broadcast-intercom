@@ -148,6 +148,9 @@ export class MediaEngine {
 					return this.resumeConsumer(deviceId, data);
 				case "close_consumer":
 					return this.closeConsumer(deviceId, data);
+				case "close_producer":
+					this.dropProducers(deviceId);
+					return {};
 				default:
 					throw new MediaError(`Unknown media method: ${String(method)}`);
 			}
@@ -422,6 +425,20 @@ export class MediaEngine {
 	/** Whether the station can receive over WebRTC. The others need the PCM fallback. */
 	canReceive(deviceId: string): boolean {
 		return Boolean(this.peers.get(deviceId)?.recv);
+	}
+
+	/** Everything this station has been told it may hear or see right now. */
+	announcedTo(deviceId: string): Array<{ producerId: string; fromDeviceId: string; channelId: string; kind: MediaKind }> {
+		const result = [];
+		for (const [fromDeviceId, peer] of this.peers) {
+			for (const producer of peer.producers.values()) {
+				const channelId = this.announced.get(producer.id)?.get(deviceId);
+				if (channelId && !producer.paused) {
+					result.push({ producerId: producer.id, fromDeviceId, channelId, kind: producer.kind as MediaKind });
+				}
+			}
+		}
+		return result;
 	}
 
 	hasPeer(deviceId: string): boolean {

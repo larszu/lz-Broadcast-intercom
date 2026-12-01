@@ -13,4 +13,5 @@ Files changed from upstream carry a header line starting with
 "Modified by Lars Zumpe" and are listed in UPSTREAM.md.
 
 Code outside this directory that follows a talktome design without copying
-source says so in its file header (apps/server/src/media/engine.ts).
+source says so in its file header (apps/server/src/media/engine.ts,
+apps/server/src/compat/talktome.ts).

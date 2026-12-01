@@ -33,6 +33,7 @@
     "test": "node --import tsx --test apps/server/test/*.test.ts",
     "test:smoke": "node scripts/smoke-test.mjs",
     "test:browser": "node scripts/media/browser-check.mjs",
+    "test:compat": "node scripts/compat/talktome-check.mjs",
     "docs:reachable": "node scripts/docs-reachable.mjs",
     "actions:check": "node scripts/actions-node-runtime.mjs",
     "presets:check": "node scripts/presets-check.mjs",
@@ -49,7 +50,8 @@
   "devDependencies": {
     "concurrently": "^9.2.0",
     "cross-env": "^7.0.3",
-    "kill-port": "^2.0.1"
+    "kill-port": "^2.0.1",
+    "socket.io-client": "^4.8.4"
   },
   "license": "UNLICENSED"
 }

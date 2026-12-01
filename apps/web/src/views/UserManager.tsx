@@ -52,6 +52,14 @@ export function UserManager({ state, api }: Props) {
   const [editCanAllCall, setEditCanAllCall] = useState(false);
   const [editCanManageDevices, setEditCanManageDevices] = useState(false);
   const [editCallBehavior, setEditCallBehavior] = useState<CallBehaviorSettings>(defaultCallBehavior());
+  // The key exists in clear only in this answer: it is shown until the next
+  // action and kept nowhere — not in the state, not in the browser's storage.
+  const [issuedKey, setIssuedKey] = useState<{ userId: string; key: string } | null>(null);
+
+  async function issueAccessKey(userId: string) {
+    const answer = await api<{ ok: boolean; key?: string }>("POST", `/api/users/${userId}/access-key`);
+    setIssuedKey(answer.key ? { userId, key: answer.key } : null);
+  }
 
   function patchCallBehavior(patch: Partial<CallBehaviorSettings>) {
     setEditCallBehavior((prev) => ({ ...prev, ...patch }));
@@ -321,8 +329,14 @@ export function UserManager({ state, api }: Props) {
                 </small>
                 <div className="actionRow">
                   <button onClick={() => startEdit(user)}>{t.umEdit}</button>
+                  <button className="umAccessKeyBtn" title={t.umAccessKeyHint} onClick={() => { void issueAccessKey(user.id); }}>{t.umAccessKey}</button>
                   <button onClick={() => removeUser(user)}>{t.umRemove}</button>
                 </div>
+                {issuedKey?.userId === user.id && (
+                  <p className="softHint umAccessKeyShown">
+                    {t.umAccessKeyShown} <code>{issuedKey.key}</code>
+                  </p>
+                )}
               </div>
             )}
           </div>
