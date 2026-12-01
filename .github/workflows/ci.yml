@@ -127,6 +127,12 @@ jobs:
       - name: Stichwort-Regeln loesen nur bei ganzen Woertern aus
         run: npm run automation:check
 
+      # Der Medienweg laeuft gegen einen echten mediasoup-Worker: wer wen
+      # hoeren darf, entscheidet der Kern — ein Empfaenger, der den Kanal
+      # verlaesst, verliert den Ton serverseitig.
+      - name: Medienweg (Node-Tests)
+        run: npm test
+
       - name: Kern starten
         run: |
           MOCK_DEVICES=1 node apps/server/dist/index.js > /tmp/intercom.log 2>&1 &
@@ -152,8 +158,21 @@ jobs:
           cat /tmp/intercom.log
           exit 1
 
-      - name: Smoke-Test (88 Pruefungen)
+      - name: Smoke-Test
         run: npm run test:smoke
+
+      # mediasoup haengt sich an SIGTERM, um seinen Worker zu beenden — und ein
+      # Prozess mit Signal-Listener endet nicht mehr von selbst. Der Kern
+      # ueberlebte so sein erstes `kill` und hielt den Port.
+      - name: Kern endet auf das erste Signal
+        run: |
+          kill "$(cat /tmp/intercom.pid)"
+          for i in $(seq 1 10); do
+            kill -0 "$(cat /tmp/intercom.pid)" 2>/dev/null || exit 0
+            sleep 0.5
+          done
+          echo "Kern laeuft nach SIGTERM weiter"
+          exit 1
 
       - name: Server-Log bei Fehlschlag
         if: failure()

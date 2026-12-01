@@ -1,0 +1,16 @@
+talktome
+Copyright 2025 Daniel Jocher
+https://github.com/thepoison606/talktome
+
+Licensed under the Apache License, Version 2.0 (see LICENSE in this directory).
+The upstream project ships no NOTICE file; this one records the origin.
+
+Everything under vendor/talktome/ is talktome material under Apache-2.0. It is
+NOT covered by the proprietary licence in the repository root, and the
+proprietary licence does not restrict the rights Apache-2.0 grants for it.
+
+Files changed from upstream carry a header line starting with
+"Modified by Lars Zumpe" and are listed in UPSTREAM.md.
+
+Code outside this directory that follows a talktome design without copying
+source says so in its file header (apps/server/src/media/engine.ts).

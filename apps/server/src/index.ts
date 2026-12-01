@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { atomicWrite, bakPath, readWithBackup } from "./configStore.js";
 import { zertifikatBesorgen } from "./tls.js";
+import { MediaError, startMediaEngine, type MediaEngine, type MediaStatus } from "./media/engine.js";
+import { ALL_CALL, activeTalk, talkRecipients } from "./media/routing.js";
 import { TRANSCRIPT_FORMATS, TranscriptLog, type TranscriptFormat } from "./transcriptLog.js";
 import {
 	CAPTION_MAX_PER_SECOND,
@@ -80,6 +82,9 @@ const PORT = Number(process.env.PORT || 4001);
 const TLS_PORT = Number(process.env.TLS_PORT || PORT + 442);
 const TLS_AKTIV = process.env.INTERCOM_TLS !== "0";
 const MOCK_MODE = process.env.MOCK_DEVICES === "1";
+// One port for all WebRTC media (UDP and TCP), so a firewall needs one rule.
+const MEDIA_PORT = Number(process.env.MEDIA_PORT || PORT + 1);
+const MEDIA_AKTIV = process.env.INTERCOM_MEDIA !== "0";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Datenverzeichnis (configs/, models/). Standard ist das repo-interne `data/`
 // relativ zum gebauten Server. In der Electron-Desktop-App liegt es dagegen im
@@ -628,6 +633,9 @@ function emit(message: ServerMessage): void {
 
 function emitState(): void {
 	emit({ type: "state", payload: state });
+	// Every state change passes here, so this is where the media engine
+	// learns who talks to whom now.
+	void mediaEngine?.sync();
 }
 
 /** Alias für emit — semantisch: an alle Clients senden */
@@ -743,13 +751,6 @@ function ensureAntenna(antennaId: string): DectAntenna | undefined {
 	return state.antennas[antennaId];
 }
 
-function matrixAllows(fromDeviceId: string, toDeviceId: string, channelId: string): boolean {
-	const route = state.matrixRoutes.find(
-		(item) => item.fromDeviceId === fromDeviceId && item.toDeviceId === toDeviceId && item.channelId === channelId
-	);
-	return route ? route.enabled : true;
-}
-
 function routeTalkEvent(deviceId: string, channelId?: string): void {
 	const source = ensureDevice(deviceId);
 	if (!source) {
@@ -761,45 +762,35 @@ function routeTalkEvent(deviceId: string, channelId?: string): void {
 		return;
 	}
 
-	const isAllCall = channelId === "all";
-	const listeners = Object.values(state.devices)
-		.filter(
-			(device) =>
-				device.id !== deviceId &&
-				(isAllCall || (device.listenChannelIds.includes(channelId) && matrixAllows(deviceId, device.id, channelId)))
-		)
-		.map((device) => device.label)
+	const listeners = talkRecipients(state, deviceId, channelId)
+		.map((id) => state.devices[id].label)
 		.join(", ");
 
-	const channelName = isAllCall ? "ALL CALL" : (state.channels[channelId]?.name || channelId);
+	const channelName = channelId === ALL_CALL ? "ALL CALL" : (state.channels[channelId]?.name || channelId);
 	emitEvent("talk", `${source.label} TALK ${channelName}${listeners ? ` -> listeners: ${listeners}` : ""}`);
 }
 
-function relayAudioChunk(senderDeviceId: string, channelId: string, sampleRate: number, audio: string): void {
-	const isAllCall = channelId === "all";
-	const listenerIds = new Set(
-		Object.values(state.devices)
-			.filter(
-				(d) =>
-					d.id !== senderDeviceId &&
-					(isAllCall || (d.listenChannelIds.includes(channelId) && matrixAllows(senderDeviceId, d.id, channelId)))
-			)
-			.map((d) => d.id)
-	);
-
-	if (listenerIds.size === 0) return;
-
-	const msg = JSON.stringify({
-		type: "audio_chunk",
-		payload: { fromDeviceId: senderDeviceId, channelId, sampleRate, audio },
-	});
-
+function sendToDevices(deviceIds: Iterable<string>, message: ServerMessage): void {
+	const ids = new Set(deviceIds);
+	if (ids.size === 0) return;
+	const payload = JSON.stringify(message);
 	wsDeviceMap.forEach((deviceId, ws) => {
-		if (listenerIds.has(deviceId) && (ws as unknown as { readyState: number }).readyState === 1) {
-			(ws as unknown as { send: (data: string) => void }).send(msg);
+		if (ids.has(deviceId) && ws.readyState === 1) {
+			ws.send(payload);
 		}
 	});
 }
+
+function relayAudioChunk(senderDeviceId: string, channelId: string, sampleRate: number, audio: string): void {
+	sendToDevices(talkRecipients(state, senderDeviceId, channelId), {
+		type: "audio_chunk",
+		payload: { fromDeviceId: senderDeviceId, channelId, sampleRate, audio },
+	});
+}
+
+// Opus over WebRTC (mediasoup) when available, otherwise PCM over this WebSocket.
+let mediaEngine: MediaEngine | null = null;
+let mediaStatus: MediaStatus = { engine: "ws-pcm", reason: "not started yet" };
 
 let voskWarningEmitted = false;
 const transcriptLog = new TranscriptLog();
@@ -1131,6 +1122,10 @@ function handleMessage(message: ClientMessage): void {
 			break;
 	}
 }
+
+app.get("/api/media/status", (_req, res) => {
+	res.json({ ...mediaStatus, stations: mediaEngine?.snapshot() ?? [] });
+});
 
 app.get("/api/state", (_req, res) => {
 	res.json(state);
@@ -2042,10 +2037,31 @@ wss.on("connection", (ws) => {
 	const connectedAt = now();
 
 	ws.send(JSON.stringify({ type: "state", payload: state } satisfies ServerMessage));
+	ws.send(JSON.stringify({ type: "media_status", payload: mediaStatus } satisfies ServerMessage));
 
 	ws.on("message", (raw) => {
 		try {
 			const parsed = JSON.parse(raw.toString()) as ClientMessage;
+			if (parsed.type === "media_request") {
+				// The station is the one this socket registered as — not an id
+				// the message claims.
+				const { requestId, method, data } = parsed.payload;
+				const answer = (payload: Extract<ServerMessage, { type: "media_response" }>["payload"]) =>
+					ws.send(JSON.stringify({ type: "media_response", payload } satisfies ServerMessage));
+				const deviceId = wsDeviceMap.get(ws);
+				if (!mediaEngine || !deviceId) {
+					answer({ requestId, ok: false, error: mediaEngine ? "Register the device first" : "Media engine is not running" });
+					return;
+				}
+				mediaEngine.request(deviceId, method, data).then(
+					(result) => answer({ requestId, ok: true, data: result }),
+					(error) => {
+						if (!(error instanceof MediaError)) console.error("[media]", error);
+						answer({ requestId, ok: false, error: describeError(error) });
+					},
+				);
+				return;
+			}
 			// Track which device this connection represents and create/update session
 			if (parsed.type === "register_device") {
 				const deviceId = parsed.payload.id;
@@ -2079,7 +2095,12 @@ wss.on("connection", (ws) => {
 	});
 
 	ws.on("close", () => {
+		const deviceId = wsDeviceMap.get(ws);
 		wsDeviceMap.delete(ws);
+		// A station that reconnected already lives on another socket: keep its media.
+		if (deviceId && ![...wsDeviceMap.values()].includes(deviceId)) {
+			void mediaEngine?.removePeer(deviceId);
+		}
 		delete state.sessions[sessionId];
 		broadcastState();
 	});
@@ -2242,6 +2263,36 @@ initializeState()
 		emitEvent("system", `Intercom core running on :${PORT}${MOCK_MODE ? " (mock mode)" : ""}`);
 		// Eagerly attempt to load Vosk so moduleLoaded reflects true state from the start
 		loadVoskIfAvailable();
+		if (MEDIA_AKTIV) {
+			const started = await startMediaEngine({
+				listenIps: ["127.0.0.1", ...getLanHosts()],
+				announcedAddress: process.env.MEDIA_ANNOUNCED_IP || undefined,
+				port: MEDIA_PORT,
+				talkOf: (deviceId) => activeTalk(state, deviceId),
+				notify: (deviceId, message) => sendToDevices([deviceId], message),
+				log: (text) => emitEvent("system", text),
+			});
+			mediaEngine = started.engine;
+			mediaStatus = started.status;
+			// mediasoup listens for SIGINT/SIGTERM to stop its worker, and a
+			// process with a listener no longer ends on the signal: the core
+			// survived its first `kill`. Stop the worker, then let the signal
+			// do what it does without us.
+			for (const signal of ["SIGINT", "SIGTERM"] as const) {
+				process.once(signal, () => {
+					mediaEngine?.close();
+					process.kill(process.pid, signal);
+				});
+			}
+		} else {
+			mediaStatus = { engine: "ws-pcm", reason: "switched off (INTERCOM_MEDIA=0)" };
+		}
+		emitEvent(
+			"system",
+			mediaStatus.engine === "mediasoup"
+				? `Audio: Opus over WebRTC on port ${mediaStatus.port} (UDP and TCP)`
+				: `Audio: PCM over WebSocket — ${mediaStatus.reason}`,
+		);
 		// SPA-Fallback: eine GET-Anfrage, die weder API noch WS noch eine
 		// vorhandene statische Datei ist, bekommt index.html. Muss NACH allen
 		// /api-Routen registriert werden, sonst verschluckt sie diese — deshalb

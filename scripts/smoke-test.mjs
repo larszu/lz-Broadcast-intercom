@@ -313,6 +313,35 @@ async function run() {
 	rws.close();
 	await api("DELETE", "/api/devices/web-smokerv");
 
+	// ── Media engine (Opus over WebRTC, or the PCM fallback) ──
+	const media = await api("GET", "/api/media/status");
+	check("GET /api/media/status names the audio path", ["mediasoup", "ws-pcm"].includes(media.json?.engine), JSON.stringify(media.json));
+	const mws = await wsOpen();
+	const ask = (requestId, method, data) => {
+		mws.send(JSON.stringify({ type: "media_request", payload: { requestId, method, data } }));
+		return nextMsg(mws, (m) => m.type === "media_response" && m.payload?.requestId === requestId);
+	};
+	check("media request before registering is refused", (await ask("m0", "capabilities")).payload.ok === false);
+	if (media.json?.engine === "mediasoup") {
+		mws.send(JSON.stringify({ type: "register_device", payload: { id: "web-smokemedia", label: "Smoke Media", transport: "wifi", channelIds: ["ch1"] } }));
+		await nextMsg(mws, (m) => m.type === "state" && m.payload?.devices?.["web-smokemedia"]);
+		const caps = await ask("m1", "capabilities");
+		check("router offers Opus", caps.payload.ok && caps.payload.data.codecs.some((c) => c.mimeType === "audio/opus"));
+		const transport = await ask("m2", "create_transport", { direction: "send" });
+		check(
+			"send transport on the one media port",
+			transport.payload.ok && transport.payload.data.iceCandidates.every((c) => c.port === media.json.port),
+		);
+		check("unknown media method is an error, not a crash", (await ask("m3", "nope")).payload.ok === false);
+		mws.close();
+		await new Promise((r) => setTimeout(r, 200));
+		const stations = (await api("GET", "/api/media/status")).json?.stations ?? [];
+		check("closing the socket removes the station's media", !stations.some((s) => s.deviceId === "web-smokemedia"));
+		await api("DELETE", "/api/devices/web-smokemedia");
+	} else {
+		mws.close();
+	}
+
 	// ── Cleanup ──
 	check("DELETE device → 200", (await api("DELETE", "/api/devices/bp-smoke-1")).status === 200);
 	check("DELETE device ws → 200", (await api("DELETE", "/api/devices/ws-smoke-1")).status === 200);

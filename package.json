@@ -30,6 +30,7 @@
     "dev:web": "npm run dev -w @broadcast/web",
     "dev:mock": "concurrently -n server,web -c green,blue \"cross-env MOCK_DEVICES=1 npm run dev -w @broadcast/server\" \"npm:dev:web\"",
     "build": "npm run build -w @broadcast/shared && npm run build -w @broadcast/server && npm run build -w @broadcast/web",
+    "test": "node --import tsx --test apps/server/test/*.test.ts",
     "test:smoke": "node scripts/smoke-test.mjs",
     "docs:reachable": "node scripts/docs-reachable.mjs",
     "actions:check": "node scripts/actions-node-runtime.mjs",
