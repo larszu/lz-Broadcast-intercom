@@ -12,6 +12,7 @@
  * Usage (core running with the built web UI, as for the smoke test):
  *   npm run test:browser            (BASE=http://host:port, CHROME=/path/to/chrome)
  */
+import "../lib/admin-session.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -27,6 +27,12 @@ export class IntercomConnection {
 		return `http://${host}:${port}`
 	}
 
+	/** Headers for requests that change something: the core's control key, if one is set. */
+	get writeHeaders() {
+		const key = String(this.instance.config.apiKey || '').trim()
+		return { 'Content-Type': 'application/json', ...(key ? { 'x-api-key': key } : {}) }
+	}
+
 	get wsUrl() {
 		return this.baseUrl.replace(/^http/, 'ws') + '/ws'
 	}
@@ -156,7 +162,7 @@ export class IntercomConnection {
 		try {
 			const res = await fetch(`${this.baseUrl}/api/control/action`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: this.writeHeaders,
 				body: JSON.stringify(body),
 				signal: AbortSignal.timeout(4000),
 			})

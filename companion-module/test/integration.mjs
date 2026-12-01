@@ -68,10 +68,20 @@ function waitFor(fn, timeoutMs = 6000, interval = 100) {
 	})
 }
 
+// The core wants its admin for changes: ADMIN_PASSWORD is the one it runs with.
+let adminCookie = ''
 async function api(method, path, body) {
+	if (!adminCookie && process.env.ADMIN_PASSWORD) {
+		const login = await fetch(`http://${HOST}:${PORT}/api/admin/login`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ password: process.env.ADMIN_PASSWORD }),
+		})
+		adminCookie = (login.headers.get('set-cookie') || '').split(';')[0]
+	}
 	const res = await fetch(`http://${HOST}:${PORT}${path}`, {
 		method,
-		headers: { 'Content-Type': 'application/json' },
+		headers: { 'Content-Type': 'application/json', ...(adminCookie ? { Cookie: adminCookie } : {}) },
 		body: body ? JSON.stringify(body) : undefined,
 	})
 	return { status: res.status, json: await res.json().catch(() => null) }

@@ -125,7 +125,7 @@ export function getActions(instance) {
 					try {
 						await fetch(`${conn.baseUrl}/api/devices/${encodeURIComponent(device)}/audio`, {
 							method: 'PATCH',
-							headers: { 'Content-Type': 'application/json' },
+							headers: conn.writeHeaders,
 							body: JSON.stringify({ [field]: 0 }),
 						})
 					} catch (e) {
@@ -238,7 +238,7 @@ export function getActions(instance) {
 				try {
 					await fetch(`${conn.baseUrl}/api/configs/load`, {
 						method: 'POST',
-						headers: { 'Content-Type': 'application/json' },
+						headers: conn.writeHeaders,
 						body: JSON.stringify({ name: String(event.options.name) }),
 					})
 				} catch (e) {

@@ -31,6 +31,7 @@
     "dev:mock": "concurrently -n server,web -c green,blue \"cross-env MOCK_DEVICES=1 npm run dev -w @broadcast/server\" \"npm:dev:web\"",
     "build": "npm run build -w @broadcast/shared && npm run build -w @broadcast/server && npm run build -w @broadcast/web",
     "test": "node --import tsx --test apps/server/test/*.test.ts",
+    "license:check": "node scripts/license-check.mjs",
     "test:smoke": "node scripts/smoke-test.mjs",
     "test:browser": "node scripts/media/browser-check.mjs",
     "test:compat": "node scripts/compat/talktome-check.mjs",

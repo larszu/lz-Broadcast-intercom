@@ -32,7 +32,9 @@ publishes by itself — nothing in this repo needs changing.
 - **Direct calls** — temporary 1:1 channels that auto-open when a user initiates a call, no pre-configuration on the receiver side
 - **User Profiles / Presets** — per-user slot configuration (which groups/direct targets/system channels appear on each slot)
 - **Role-based permissions** — `admin`, `director`, `operator`, `talent` roles gate talk/listen/transcription and management rights
-- **Device Manager** — hardware beltpacks (Ethernet/DECT/WiFi) with full config; browser beltpacks via invite link, which the admin can **revoke** (removed and refused until restored; the phone says so and reconnects by itself once restored). Revoking is an operator control, not access control — the core has no sign-in
+- **Admin sign-in** — setup, users, keys and every other change need the admin. The password is set at first start (there is no default; at least 10 characters), the session is an HttpOnly cookie for twelve hours. The first start also shows where the core is reachable and takes the first partylines. Reading the state and the beltpacks' own WebSocket stay open: beltpacks come in by invite link. Bitfocus Companion gets a **control key** (Setup → Settings & Logs) that may press keys and nothing else
+- **Found without an address** — the core announces itself by mDNS as `_lzintercom._tcp` with its HTTPS port, media port and certificate fingerprint
+- **Device Manager** — hardware beltpacks (Ethernet/DECT/WiFi) with full config; browser beltpacks via invite link, which the admin can **revoke** (removed and refused until restored; the phone says so and reconnects by itself once restored)
 - **Companion / Stream Deck control** — REST control endpoint plus a ready-to-use [Bitfocus Companion module](companion-module/) (`companion-module/`)
 - **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks until *Clear transcript*
 - **Keyword rules** (Setup → Automation) — a word or phrase in a transcript line sends an **OSC** message (UDP; address, then text, channel, speaker, keyword as strings) or a **webhook** (POST JSON), optionally only for one channel; whole words only, at most once per second per rule, a *Test* button sends a sample line. Stored in the show config; REST under `/api/automation/rules`
@@ -356,8 +358,8 @@ and `apps/web/public/`.
 The core can be fully exercised without a browser. Start the server, then run the smoke test:
 
 ```bash
-npm run dev:server          # terminal 1
-npm run test:smoke          # terminal 2  (override target with BASE=http://host:port)
+INTERCOM_ADMIN_PASSWORD=check-admin-password npm run dev:server   # terminal 1
+npm run test:smoke          # terminal 2  (BASE=http://host:port, ADMIN_PASSWORD=… if the core runs with another)
 ```
 
 `scripts/smoke-test.mjs` verifies the REST CRUD surface, the Companion control
@@ -396,6 +398,13 @@ npm run library:check       # facet round trip, no project data, sync, offline c
 
 The Companion module has its own end-to-end test that drives the real module
 logic against a running core — see [`companion-module/`](companion-module/).
+
+The licence guard reads the lockfiles and fails on GPL, AGPL, SSPL, LGPL or an
+unstated licence in what is shipped:
+
+```bash
+npm run license:check
+```
 
 To confirm everything compiles:
 
@@ -491,6 +500,11 @@ pushes `state` / `event` messages on every change.
 
 ### REST endpoints
 
+Every `POST`, `PATCH`, `PUT` and `DELETE` needs the admin session, and so do
+`GET /api/fs/list`, `/api/transcript` and `/api/access-keys`. Exceptions: the
+sign-in itself, the talktome login, and — with the control key —
+`/api/control/action`, `PATCH /api/devices/:id/audio` and `/api/configs/load`.
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/state` | Full state |
@@ -508,6 +522,10 @@ pushes `state` / `event` messages on every change.
 | PATCH | `/api/devices/:id/user` | Assign device to user |
 | GET | `/api/sessions` | Active WebSocket sessions |
 | GET | `/api/media/status` | Active audio path (`mediasoup` or `ws-pcm` with the reason) and the stations with media |
+| GET | `/api/admin/status` | `{ configured, loggedIn, … }` |
+| POST | `/api/admin/setup` \| `/login` \| `/logout` | Set the first password `{ password }` (only while none is set) / sign in / sign out |
+| PUT | `/api/admin/password` | Change it `{ current, next }`; every session ends |
+| POST/DELETE | `/api/admin/control-key` | Create (answered once in clear) / revoke the Companion control key, sent as `x-api-key` |
 | GET | `/api/access-keys` | Which users have an access key (no secrets) |
 | POST/DELETE | `/api/users/:id/access-key` | Create or replace the user's access key (answered once in clear) / revoke it and end its sessions |
 | POST | `/api/v1/companion/auth/login` | talktome protocol: `{ name, password }` → 12-hour token; at most 10 failures per minute and address |
@@ -543,6 +561,9 @@ Request body: `{ action, deviceId?, slotIndex? }`. Actions that target a device
 |---|---|---|
 | `PORT` | `4001` | Core HTTP/WebSocket port |
 | `MOCK_DEVICES` | – | Set to `1` to spawn simulated beltpacks (`npm run dev:mock`) |
+| `INTERCOM_ADMIN_PASSWORD` | – | Admin password for installs without a screen (Pi image, container). Never written to disk; cannot be changed in the UI while set |
+| `INTERCOM_MDNS` | – | Set to `0` to stop announcing the core by mDNS |
+| `INTERCOM_NAME` | `LZ Intercom (<hostname>)` | Name in the mDNS announcement |
 | `MEDIA_PORT` | `PORT + 1` (`4002`) | The one port for all WebRTC media, UDP and TCP — open it in the firewall |
 | `MEDIA_ANNOUNCED_IP` | – | Only behind NAT: the address clients reach the media port at. Unset, the core binds every LAN address it finds at start |
 | `INTERCOM_MEDIA` | – | Set to `0` to keep the core on PCM over WebSocket |

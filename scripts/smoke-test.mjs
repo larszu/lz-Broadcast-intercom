@@ -8,6 +8,7 @@
  *   npm run dev:server          # in one terminal
  *   npm run test:smoke          # in another  (BASE=http://host:port to override)
  */
+import { ADMIN_PASSWORD, plainFetch } from "./lib/admin-session.mjs";
 import WebSocket from "ws";
 import dgram from "node:dgram";
 import http from "node:http";
@@ -362,6 +363,37 @@ async function run() {
 	}
 	check("DELETE feed → 200", (await api("DELETE", `/api/feeds/${feedId}`)).status === 200);
 	check("DELETE unknown feed → 404", (await api("DELETE", `/api/feeds/${feedId}`)).status === 404);
+
+	// ── The admin's door ──
+	const anon = async (method, path, body, headers = {}) => {
+		const res = await plainFetch(BASE + path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
+		return { status: res.status, json: await res.json().catch(() => null), cookie: res.headers.get("set-cookie") || "" };
+	};
+	const adminStatus = await anon("GET", "/api/admin/status");
+	check("admin status without a session: configured, not signed in", adminStatus.json?.configured === true && adminStatus.json?.loggedIn === false);
+	check("the state stays readable without the admin", (await anon("GET", "/api/state")).status === 200);
+	check("changing something without the admin → 401", (await anon("POST", "/api/users", { id: "user-anon", name: "Anon" })).status === 401);
+	check("nothing was created", !(await api("GET", "/api/state")).json?.users?.["user-anon"]);
+	check("server file browser without the admin → 401", (await anon("GET", "/api/fs/list")).status === 401);
+	check("transcript without the admin → 401", (await anon("GET", "/api/transcript?format=txt")).status === 401);
+	check("key list without the admin → 401", (await anon("GET", "/api/access-keys")).status === 401);
+	check("a second setup is refused", (await anon("POST", "/api/admin/setup", { password: "another-password-123" })).status === 409);
+	check("wrong password → 401", (await anon("POST", "/api/admin/login", { password: "wrong-password-xyz" })).status === 401);
+	const signedIn = await anon("POST", "/api/admin/login", { password: ADMIN_PASSWORD });
+	check("sign-in sets an HttpOnly, SameSite=Strict cookie", signedIn.status === 200 && /HttpOnly/.test(signedIn.cookie) && /SameSite=Strict/.test(signedIn.cookie), signedIn.cookie.replace(/=[^;]+/, "=…"));
+	const session = signedIn.cookie.split(";")[0];
+	check("with the session the admin is signed in", (await anon("GET", "/api/admin/status", null, { Cookie: session })).json?.loggedIn === true);
+	check("sign-out ends it", (await anon("POST", "/api/admin/logout", null, { Cookie: session })).status === 200 && (await anon("GET", "/api/admin/status", null, { Cookie: session })).json?.loggedIn === false);
+	check("a made-up session is none", (await anon("POST", "/api/users", { id: "user-anon" }, { Cookie: "lzi_admin=made-up" })).status === 401);
+
+	// Companion: a control key presses keys and nothing else.
+	check("Companion without a key → 401", (await anon("POST", "/api/control/action", { action: "emergency_stop" })).status === 401);
+	const controlKey = (await api("POST", "/api/admin/control-key")).json?.key;
+	check("control key is issued once in clear", /^([a-z2-9]{5}-){4}[a-z2-9]{5}$/.test(controlKey || ""));
+	check("Companion with the key may press", (await anon("POST", "/api/control/action", { action: "emergency_stop" }, { "x-api-key": controlKey })).status === 200);
+	check("a wrong key may not", (await anon("POST", "/api/control/action", { action: "emergency_stop" }, { "x-api-key": "aaaaa-aaaaa-aaaaa-aaaaa-aaaaa" })).status === 401);
+	check("the key does not make an admin", (await anon("POST", "/api/users", { id: "user-anon" }, { "x-api-key": controlKey })).status === 401);
+	check("revoked key → 401", (await api("DELETE", "/api/admin/control-key")).status === 200 && (await anon("POST", "/api/control/action", { action: "emergency_stop" }, { "x-api-key": controlKey })).status === 401);
 
 	// ── Cleanup ──
 	check("DELETE device → 200", (await api("DELETE", "/api/devices/bp-smoke-1")).status === 200);

@@ -9,6 +9,7 @@
  * Usage (core running, as for the smoke test):
  *   npm run test:compat             (BASE=http://host:port)
  */
+import "../lib/admin-session.mjs";
 import { io } from "socket.io-client";
 import WebSocket from "ws";
 
