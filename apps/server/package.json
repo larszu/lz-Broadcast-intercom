@@ -11,7 +11,7 @@
     "adm-zip": "^0.5.16",
     "bonjour-service": "^1.4.4",
     "cors": "^2.8.5",
-    "express": "^4.21.2",
+    "express": "^4.22.3",
     "selfsigned": "^5.5.0",
     "socket.io": "^4.8.4",
     "ws": "^8.18.2"
