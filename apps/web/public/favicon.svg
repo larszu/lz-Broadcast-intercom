@@ -1,1 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="96 64 832 832"><rect x="96" y="64" width="832" height="832" fill="#1D324F"/><path d="M260 520 V300 L360 180 H664 L764 300 V520" fill="none" stroke="#F6F5F0" stroke-width="56" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M212 400 H340 V600 H212 Z" fill="#F6F5F0"/><path d="M684 400 H812 V600 H684 Z" fill="#F6F5F0"/><path d="M748 600 V648 H560" fill="none" stroke="#8C9CB3" stroke-width="56" stroke-linecap="butt" stroke-linejoin="miter"/><path d="M488 620 H572 V676 H488 Z" fill="#8C9CB3"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 824 824" width="824" height="824"><defs>
+  <linearGradient id="fg" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#26426A"/>
+    <stop offset="0.55" stop-color="#1D324F"/>
+    <stop offset="1" stop-color="#132040"/>
+  </linearGradient>
+  <linearGradient id="fl" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.12"/>
+    <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+  </linearGradient>
+  <filter id="fs" x="-10%" y="-10%" width="120%" height="125%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="14"/>
+    <feOffset dy="12"/>
+    <feComponentTransfer><feFuncA type="linear" slope="0.32"/></feComponentTransfer>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+</defs><rect x="0" y="0" width="824" height="824" rx="185" fill="url(#fg)"/><rect x="0" y="0" width="824" height="824" rx="185" fill="url(#fl)"/><rect x="3" y="3" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="6"/><path d="M 236 470 V 400 A 176 176 0 0 1 588 400 V 470" fill="none" stroke="#F6F5F0" stroke-width="84" stroke-linecap="round" stroke-linejoin="round"/><rect x="186" y="420" width="112" height="180" rx="40" fill="#F6F5F0"/><rect x="526" y="420" width="112" height="180" rx="40" fill="#F6F5F0"/><path d="M 582 600 V 620 Q 582 670 522 670 H 470" fill="none" stroke="#8C9CB3" stroke-width="84" stroke-linecap="round" stroke-linejoin="round"/><rect x="400" y="640" width="90" height="60" rx="24" fill="#8C9CB3"/></svg>
