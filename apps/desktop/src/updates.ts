@@ -185,6 +185,7 @@ export class Updates {
 	private offer: Offer | null = null;
 	private abort: AbortController | null = null;
 	private now: DesktopUpdateState;
+	private quiet = false;
 
 	constructor(private readonly port: UpdatePort) {
 		this.now = { phase: "idle", way: port.way, current: port.current };
@@ -207,14 +208,20 @@ export class Updates {
 
 	/** Only looks. `quiet` (at start): a failure is no news — the app needs no server. */
 	async check(quiet = false): Promise<void> {
-		if (["checking", "downloading", "ready"].includes(this.now.phase)) return;
+		if (this.now.phase === "checking") {
+			// Asked while the look at start is still under way: now the answer is wanted.
+			if (!quiet) this.quiet = false;
+			return;
+		}
+		if (["downloading", "ready"].includes(this.now.phase)) return;
+		this.quiet = quiet;
 		this.offer = null;
 		this.set("checking");
 		try {
 			this.offer = await this.port.check();
 			this.set(this.offer ? "available" : "current");
 		} catch (error) {
-			if (quiet) {
+			if (this.quiet) {
 				this.port.log?.(`update: ${error instanceof Error ? error.message : String(error)}`);
 				this.set("idle");
 			} else this.fail(error, "check");

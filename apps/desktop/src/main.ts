@@ -17,8 +17,10 @@ import { setUpUpdates } from "./updatesElectron";
 // userData leitet Electron aus dem productName ab. Seit der Umbenennung in
 // „LZ Broadcast Intercom" zeigt es sonst auf einen leeren Ordner: Konfigurationen,
 // Modelle und das Bibliotheks-Token blieben im alten zurueck. Muss vor jedem
-// getPath("userData") stehen.
-if (app.isPackaged) app.setPath("userData", path.join(app.getPath("appData"), "Broadcast Intercom"));
+// getPath("userData") stehen. Wer `--user-data-dir` angibt, meint seinen
+// eigenen Ordner: die Pruefungen der gepackten App schrieben sonst eine Show in
+// die echten Daten dieses Rechners.
+if (app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", path.join(app.getPath("appData"), "Broadcast Intercom"));
 
 const PORT = Number(process.env.PORT || 4001);
 const STARTUP_URL = `http://localhost:${PORT}`;

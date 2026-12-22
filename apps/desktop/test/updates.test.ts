@@ -176,6 +176,16 @@ test("offline: silent at start, said when asked; the next try works", async () =
 	assert.equal(updates.state.problem, undefined);
 });
 
+test("asked while the quiet look at start still runs: the answer is said", async () => {
+	let fail = (_error: Error) => {};
+	const { updates } = run({ check: () => new Promise((_resolve, reject) => { fail = reject; }) });
+	const atStart = updates.check(true);
+	await updates.check();
+	fail(new Error("net::ERR_INTERNET_DISCONNECTED"));
+	await atStart;
+	assert.equal(updates.state.problem, "offline", "not a window that keeps saying 'checking'");
+});
+
 test("cancel goes back to the offer; a failed download can be tried again", async () => {
 	let mode = "hang";
 	const { updates, phases } = run({

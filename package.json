@@ -47,7 +47,8 @@
     "slider:check": "node scripts/slider-groesse-check.mjs",
     "library:check": "node scripts/device-library-check.mjs",
     "lang:check": "node scripts/lang-check.mjs",
-    "automation:check": "node --experimental-strip-types scripts/automation-check.mts"
+    "automation:check": "node --experimental-strip-types scripts/automation-check.mts",
+    "docs:shots": "node scripts/screenshots.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.0",
