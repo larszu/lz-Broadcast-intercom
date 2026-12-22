@@ -56,7 +56,7 @@ module.exports = {
 			{ target: "zip", arch: "universal" },
 		],
 		artifactName: file + "-${arch}.${ext}",
-		icon: "build/icon.png",
+		icon: "build/icon.icns",
 		// The media workers are single-architecture binaries that are the same
 		// files in both halves of the universal build; say so, or the merge
 		// refuses them.
