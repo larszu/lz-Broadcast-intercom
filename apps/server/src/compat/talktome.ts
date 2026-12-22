@@ -426,6 +426,15 @@ export function attachTalktomeCompat(app: Express, host: CompatHost, dataDir: st
 		attach(server: HttpServer): void {
 			io.attach(server);
 		},
+		/**
+		 * The media engine is a new one, the clients' transports went with the old. They
+		 * know no message for that, but they set everything up anew after a
+		 * lost connection — so theirs is cut, not ended (a client that is
+		 * disconnected by the server does not come back by itself).
+		 */
+		reconnectPanels(): void {
+			for (const panel of panels.values()) panel.socket.conn.close();
+		},
 		/** Call after every state change: clients reload their keys when their targets changed. */
 		stateChanged(): void {
 			const state = host.state();

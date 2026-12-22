@@ -2481,7 +2481,7 @@ function setMediaStatus(status: MediaStatus): void {
  * Starts the media engine, again when its worker dies: there is no other audio
  * path. The beltpacks set up their side anew when they see the status change.
  */
-async function startAudio(): Promise<void> {
+async function startAudio(again = false): Promise<void> {
 	const started = await startMediaEngine({
 		listenIps: ["127.0.0.1", ...getLanHosts()],
 		announcedAddress: process.env.MEDIA_ANNOUNCED_IP || undefined,
@@ -2495,12 +2495,16 @@ async function startAudio(): Promise<void> {
 		onDied: () => {
 			mediaEngine = null;
 			setMediaStatus({ engine: "none", reason: "the media worker stopped, starting it again" });
-			setTimeout(() => void startAudio(), 1000);
+			setTimeout(() => void startAudio(true), 1000);
 		},
 	});
 	mediaEngine = started.engine;
 	setMediaStatus(started.status);
 	announcer?.prepare();
+	if (!again) return;
+	if (started.engine) talktomeCompat?.reconnectPanels();
+	// It ran before, so it can run again: the port may not be free yet.
+	else setTimeout(() => void startAudio(true), 5000);
 }
 
 function startMockEnvironment(): void {

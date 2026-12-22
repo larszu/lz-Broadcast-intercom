@@ -1406,3 +1406,40 @@ export function applyIntercomPlan(
 
   return { state: { ...state, channels, users }, diff };
 }
+
+// ── Updates of the desktop app ──────────────────────────────
+/**
+ * How this copy of the desktop app gets a new version:
+ *   restart   — downloads the installer and starts it (Windows, installed)
+ *   installer — downloads and checks the DMG, the operator replaces the app
+ *               (macOS without a Developer ID cannot replace itself)
+ *   page      — the release page (Windows portable: one loose file, wherever
+ *               the operator keeps it)
+ */
+export type UpdateWay = "restart" | "installer" | "page";
+
+export type UpdateProblem =
+  /** No connection to the release server. */
+  | "offline"
+  /** The release server answered, but the check failed. */
+  | "check"
+  /** The manifest names another product, version, platform or format. */
+  | "package"
+  /** The file is not the one the manifest describes (SHA-512). */
+  | "integrity"
+  | "download"
+  | "install";
+
+export interface DesktopUpdateState {
+  phase: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "problem";
+  way: UpdateWay;
+  /** The version that is running. */
+  current: string;
+  /** The version on offer (phases available, downloading, ready). */
+  version?: string;
+  releaseDate?: string;
+  /** What changed, as plain text. */
+  notes?: string;
+  percent?: number;
+  problem?: UpdateProblem;
+}

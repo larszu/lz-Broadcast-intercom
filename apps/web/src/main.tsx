@@ -1,3 +1,7 @@
+// Public Sans liegt im Paket, nicht auf einem fremden Server: die Anlage
+// steht oft ohne Internet im Veranstaltungsnetz, und ein Schriftabruf nach
+// draussen waere ausserdem ein Datenabfluss (DSGVO).
+import "@fontsource-variable/public-sans";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
