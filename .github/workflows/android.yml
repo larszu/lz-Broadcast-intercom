@@ -1,0 +1,128 @@
+name: Android
+
+# Baut die Android-App (Capacitor, android/) als Debug-APK, startet sie im
+# Emulator und laedt Bildschirmfoto, Logcat und das APK hoch.
+#
+# WARUM DER EMULATOR UND NICHT NUR DER BAU: Ein gruener Gradle-Lauf sagt
+# nur, dass sich das Projekt uebersetzen laesst. Ob die WebView wirklich
+# hochkommt, sagt allein die Zeile `[lzi-app] android …` aus
+# apps/web/src/lib/huelle.ts — ein Schirmbild koennte auch das Startbild
+# sein. Faellt sie aus, faellt der Lauf durch.
+#
+# Hier wird gebaut, weil auf dem Mac weder JDK noch Android-SDK liegen.
+# Das Repo ist oeffentlich, Linux-Minuten kosten nichts.
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'apps/web/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/app-check.mjs'
+      - '.github/workflows/android.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'apps/web/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/app-check.mjs'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  APP_ID: de.zumpelars.lzintercom
+  # Die Zeile, an der man erkennt, dass die WebView wirklich lief.
+  PRAEFIX: lzi-app
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - run: npm ci
+      - run: npm run app:check
+      - run: npm run build
+      - run: npx cap sync android
+
+      - name: Debug-APK bauen
+        run: |
+          set -o pipefail
+          cd android
+          ./gradlew --no-daemon assembleDebug | tail -n 30
+
+      - name: Emulator starten und App pruefen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            mkdir -p android-shots
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            # Mikrofon ohne Nachfrage — nur im Emulator, damit der Start
+            # nicht an einem Systemdialog haengen bleibt.
+            adb shell pm grant $APP_ID android.permission.RECORD_AUDIO || true
+            adb logcat -c
+            adb shell am start -n "$APP_ID/.MainActivity"
+            # Auf die BEDINGUNG warten, nicht auf die Uhr: ein kalter
+            # Emulator braucht fuer die erste WebView mal fuenf und mal
+            # fuenfzig Sekunden.
+            erschienen=0
+            for _ in $(seq 1 120); do
+              adb logcat -d > android-shots/logcat.txt 2>/dev/null || true
+              if grep -q "$PRAEFIX" android-shots/logcat.txt; then erschienen=1; break; fi
+              sleep 1
+            done
+            # Die Zeile steht vor dem ersten gezeichneten Bild — kurz
+            # nachlaufen lassen, sonst zeigt das Schirmbild das Startbild.
+            sleep 4
+            adb exec-out screencap -p > android-shots/start.png || true
+            adb logcat -d > android-shots/logcat.txt
+            if [ "$erschienen" != 1 ]; then
+              echo "::error::keine [$PRAEFIX]-Zeile — die WebView hat die App nicht gestartet"
+              tail -n 80 android-shots/logcat.txt
+              exit 1
+            fi
+            grep -m1 "$PRAEFIX" android-shots/logcat.txt
+            # Ohne sicheren Kontext gibt die WebView das Mikrofon nicht
+            # frei, und ein Beltpack, das nicht sprechen kann, ist keines.
+            if grep -m1 "$PRAEFIX" android-shots/logcat.txt | grep -q "sicher nein"; then
+              echo "::error::die WebView laeuft nicht in einem sicheren Kontext — getUserMedia bliebe gesperrt"
+              exit 1
+            fi
+            if grep -m1 "$PRAEFIX" android-shots/logcat.txt | grep -q "mikro nein"; then
+              echo "::error::navigator.mediaDevices fehlt — die App kann nicht sprechen"
+              exit 1
+            fi
+            cp android/app/build/outputs/apk/debug/app-debug.apk android-shots/
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: android-debug
+          path: android-shots
+          retention-days: 14

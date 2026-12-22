@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { kernUrl, kernWsUrl } from "../lib/kern";
 import type { CoreState, EventItem, MediaStatus, ServerMessage } from "@broadcast/shared";
 
 export type AudioChunkPayload = Extract<ServerMessage, { type: "audio_chunk" }>["payload"];
@@ -60,7 +61,7 @@ export function useIntercomStore() {
     endpoint: string,
     body?: unknown
   ): Promise<T> {
-    const res = await fetch(endpoint, {
+    const res = await fetch(kernUrl(endpoint), {
       method,
       headers: { "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
@@ -79,7 +80,7 @@ export function useIntercomStore() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const connect = () => {
       if (stopped) return;
-      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      const ws = new WebSocket(kernWsUrl());
       wsRef.current = ws;
 
       ws.onopen = () => {

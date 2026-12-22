@@ -45,6 +45,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
+- **Phone apps (iOS and Android)** — the beltpack as a real app: install it, open it, pick the intercom, talk. No certificate warning and no link to paste, because the app is a secure context by itself — it reaches the core over plain `http://<core>:4001` and still gets the microphone on the first press. It keeps running when the screen goes off. The app is the beltpack and nothing else; the console stays in the browser. Built in CI for both platforms (`npm run app:sync` locally), the Android debug APK comes out of the run as an artifact ([details](docs/apps.md))
 - **Light and dark** — every surface comes in both, with a visible **Auto · Light · Dark** switch in the header (operator console) and next to the beltpack's settings button. Auto follows the phone or desktop; the choice is remembered per browser. Dark is anthracite, not navy: surfaces and text stay neutral and brand blue is used as an accent only, following the house UI rules
 - **Intercom plan import** — reads the vendor-neutral `avplan-intercom` file the AV Planner Suite exports: conferences, stations, and talk/listen kept apart. Merged by name, never deleting ([details](docs/plan-import.md))
 
@@ -473,6 +474,18 @@ shadows only from tokens, light **and** dark) are guarded:
 
 ```bash
 npm run brand:check
+```
+
+The phone apps wrap the same UI in a native shell. Neither builds without its
+SDK, so both are built in CI; locally these are the commands
+([details](docs/apps.md)):
+
+```bash
+npm run app:sync            # build the web UI and copy it into ios/ and android/
+npm run ios:open            # Xcode
+npm run android:open        # Android Studio
+npm run app:bilder          # icon and splash from favicon.svg
+npm run app:check           # every path to the core goes through kernUrl(), permissions in place
 ```
 
 The licence guard reads the lockfiles and fails on GPL, AGPL, SSPL, LGPL or an

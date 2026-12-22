@@ -47,9 +47,18 @@
     "library:check": "node scripts/device-library-check.mjs",
     "lang:check": "node scripts/lang-check.mjs",
     "automation:check": "node --experimental-strip-types scripts/automation-check.mts",
-    "docs:shots": "node scripts/screenshots.mjs"
+    "docs:shots": "node scripts/screenshots.mjs",
+    "app:sync": "npm run build --workspace apps/web && cap sync",
+    "app:bilder": "node scripts/app-bilder.mjs",
+    "ios:open": "cap open ios",
+    "android:open": "cap open android",
+    "app:check": "node scripts/app-check.mjs"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/ios": "^8.7.1",
     "concurrently": "^9.2.0",
     "cross-env": "^7.0.3",
     "kill-port": "^2.0.1",

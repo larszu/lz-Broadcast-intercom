@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Der Intercom-Kern steht im Produktionsnetz und traegt ein selbst
+  ausgestelltes Zertifikat. Die App ist selbst ein sicherer Kontext (ihre
+  Seite liegt im Paket), also darf sie den Kern ueber einfaches http
+  erreichen; das Mikrofon geht trotzdem auf, und niemand muss eine
+  Zertifikatswarnung wegklicken.
+
+  Klartext ist deshalb erlaubt — aber nicht pauschal: ab Android 9 ist er
+  standardmaessig aus, und genau diese Datei macht die Ausnahme sichtbar
+  statt sie im Manifest zu verstecken.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <!-- Damit ein Haus, das seinen Kern hinter ein eigenes
+                 Zertifikat haengt, dieses ueber die Geraeteverwaltung
+                 einspielen kann, ohne dass die App neu gebaut wird. -->
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

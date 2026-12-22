@@ -14,6 +14,8 @@ import { useLang } from "./i18n";
 import { DarstellungSegment } from "./views/DarstellungSegment";
 import { useDarstellung } from "./lib/darstellung";
 import { Signet } from "./views/Marke";
+import { KernVerbinden } from "./views/KernVerbinden";
+import { istNativeHuelle, kernBasis } from "./lib/kern";
 
 type Page = "monitor" | "setup";
 
@@ -25,8 +27,25 @@ export default function App() {
     erst mit der zweiten Ansicht um.
   */
   useDarstellung();
+
+  /*
+    Die Handy-App ist ein Beltpack und sonst nichts.
+
+    Sie bringt keine Herkunft mit (die Seite liegt im Paket), also steht
+    vor allem anderen die Frage nach der Anlage — und danach direkt der
+    Beltpack. Die Konsole mit Einrichtung, Benutzern und Schluesseln
+    gehoert nicht auf ein Telefon am Gurt: sie bleibt im Browser, wo der
+    Admin ohnehin sitzt.
+  */
+  const [kernDa, setKernDa] = useState(() => !istNativeHuelle() || Boolean(kernBasis()));
+  if (istNativeHuelle() && !kernDa) {
+    return <KernVerbinden onVerbunden={() => setKernDa(true)} />;
+  }
+
   const params = new URLSearchParams(window.location.search);
-  const isStation = params.get("mode") === "client" || ["phone", "web", "feed"].includes(params.get("client") || "");
+  const isStation = istNativeHuelle()
+    || params.get("mode") === "client"
+    || ["phone", "web", "feed"].includes(params.get("client") || "");
   // Beltpacks and feed sources come in by link; only the admin's side has a door.
   return isStation ? <Console /> : <AdminGate><Console /></AdminGate>;
 }
@@ -35,7 +54,11 @@ function Console() {
   const { state, setState, events, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
-  const isClientMode = searchParams.get("mode") === "client"
+  // In der Handy-App ist IMMER Beltpack-Betrieb — auch beim zweiten Start,
+  // wenn die Adresse schon gemerkt ist und niemand mehr „mode=client“ in
+  // die Adresszeile schreibt.
+  const isClientMode = istNativeHuelle()
+    || searchParams.get("mode") === "client"
     || searchParams.get("client") === "phone"
     || searchParams.get("client") === "feed"
     || searchParams.get("client") === "web";

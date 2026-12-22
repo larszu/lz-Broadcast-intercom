@@ -58,6 +58,15 @@ jobs:
       - name: Oberflaechen-Regeln (ADR-007)
         run: npm run brand:check
 
+      # Die Handy-App laeuft unter capacitor://localhost bzw.
+      # https://localhost -- dort fuehrt jeder absolute Pfad ins Paket statt
+      # zum Kern. Im Browser faellt das nie auf. Der Check haelt jeden Weg
+      # zum Kern auf kernUrl()/kernWsUrl() fest und prueft die Rechte, ohne
+      # die ein Beltpack am Gurt nutzlos ist (Mikrofon, lokales Netz,
+      # Hintergrund). Baut werden die Apps in ios.yml und android.yml.
+      - name: Handy-Apps sind vollstaendig eingerichtet
+        run: npm run app:check
+
       # An den Reglern haengen Lautstaerke, VOX-Schwelle und
       # Kompressor-Schwelle einer LAUFENDEN Anlage. Wer im Betrieb
       # danebengreift, dreht am falschen Wert oder verreisst den getroffenen —

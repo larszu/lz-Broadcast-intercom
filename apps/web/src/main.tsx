@@ -6,7 +6,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { LangProvider } from "./i18n";
+import { huelleVorbereiten } from "./lib/huelle";
 import "./styles.css";
+
+// In der Handy-App: Klassen, Viewport und die Beweiszeile fuer die CI.
+// Im Browser ein No-op.
+huelleVorbereiten();
 
 // Browser beltpack as an installable app (PWA). Only in client mode: the
 // operator UI is not meant to be installed on a phone, and the manifest's

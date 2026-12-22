@@ -690,8 +690,22 @@ input[type="range"]:disabled {
 .phoneConn.on  { color: var(--success-text); border-color: color-mix(in oklab, var(--success) 40%, transparent); }
 .phoneConn.off { color: var(--danger-text);  border-color: color-mix(in oklab, var(--danger) 40%, transparent); }
 .phoneChannels { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.phoneChannelCard { background: var(--bg2); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-l); padding: 14px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; box-shadow: var(--shadow-1); transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease); }
+.phoneChannelCard { position: relative; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-l); padding: 14px 14px 14px 24px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; box-shadow: var(--shadow-1); transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease); }
 .phoneChannelCard:active { transform: scale(.99); }
+.phoneChannelCard::before {
+  /* Die Kanalfarbe als Balken IM Feld, nicht als Rahmen daran: ein Rahmen
+     laeuft um die 20-px-Rundung herum, und aus der Kennzeichnung wird ein
+     bunter Kasten (derselbe Defekt wie bei den Geraetekarten im Monitor). */
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 14px;
+  bottom: 14px;
+  width: 4px;
+  border-radius: var(--radius-full);
+  background: var(--kanal, var(--accent));
+}
+
 .phoneChannelCard:hover { background: var(--bg3); }
 .phoneChannelCard.selected { background: color-mix(in oklab, var(--accent) 14%, var(--bg2)); border-color: var(--accent); box-shadow: var(--shadow-1); }
 .phoneChannelTop { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 1rem; }
@@ -1487,3 +1501,47 @@ textarea:focus-visible,
 /* Live captions (Setup → Automation) */
 .captionChannels { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
 .captionChannels legend { font-size: 12px; color: var(--text2); padding: 0 4px; }
+
+/* ── HANDY-APP (Capacitor, ios/ und android/) ────────────────────────────
+   Die Oberflaeche ist dieselbe wie im Browser; hier steht nur, was die
+   native Huelle anders macht.
+
+   DIE FALLE, DIE MAN NICHT SIEHT (aus den vier Planern): `#root` traegt
+   den Abstand fuer die Dynamic Island, die App steht aber auf voller
+   Hoehe — ohne die Regel darunter rutscht alles um diesen Abstand nach
+   unten und die unterste Zeile liegt unter dem Homebalken. */
+html.lzi-app,
+html.lzi-app body {
+  height: 100%;
+  overscroll-behavior: none;
+}
+html.lzi-app #root { height: 100%; }
+html.lzi-app #root > * { height: 100%; }
+/* Kein Textlupe-Zoom beim langen Druecken: die Sprechtaste wird gehalten,
+   nicht markiert. */
+html.lzi-app .pttSliderTrack,
+html.lzi-app .pttBtn {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* Der Verbindungsschritt: dasselbe Kartenformat wie die Einrichtung. */
+.verbindenLogo { display: block; height: 28px; width: auto; margin-bottom: 4px; }
+.verbindenFehler {
+  color: var(--danger-text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.phoneSetupWechsel {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text2);
+  font-size: 13px;
+}
+.phoneSetupWechsel:hover { background: var(--bg3); color: var(--text); border-color: var(--border); }
+.phoneSetupBtn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.verbindenDreht { animation: verbindenDreh 1s linear infinite; }
+@keyframes verbindenDreh { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .verbindenDreht { animation: none; }
+}
