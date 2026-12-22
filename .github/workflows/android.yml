@@ -95,45 +95,11 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           emulator-boot-timeout: 900
           disable-animations: true
-          script: |
-            mkdir -p android-shots
-            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-            # Mikrofon ohne Nachfrage — nur im Emulator, damit der Start
-            # nicht an einem Systemdialog haengen bleibt.
-            adb shell pm grant $APP_ID android.permission.RECORD_AUDIO || true
-            adb logcat -c
-            adb shell am start -n "$APP_ID/.MainActivity"
-            # Auf die BEDINGUNG warten, nicht auf die Uhr: ein kalter
-            # Emulator braucht fuer die erste WebView mal fuenf und mal
-            # fuenfzig Sekunden.
-            erschienen=0
-            for _ in $(seq 1 120); do
-              adb logcat -d > android-shots/logcat.txt 2>/dev/null || true
-              if grep -q "$PRAEFIX" android-shots/logcat.txt; then erschienen=1; break; fi
-              sleep 1
-            done
-            # Die Zeile steht vor dem ersten gezeichneten Bild — kurz
-            # nachlaufen lassen, sonst zeigt das Schirmbild das Startbild.
-            sleep 4
-            adb exec-out screencap -p > android-shots/start.png || true
-            adb logcat -d > android-shots/logcat.txt
-            if [ "$erschienen" != 1 ]; then
-              echo "::error::keine [$PRAEFIX]-Zeile — die WebView hat die App nicht gestartet"
-              tail -n 80 android-shots/logcat.txt
-              exit 1
-            fi
-            grep -m1 "$PRAEFIX" android-shots/logcat.txt
-            # Ohne sicheren Kontext gibt die WebView das Mikrofon nicht
-            # frei, und ein Beltpack, das nicht sprechen kann, ist keines.
-            if grep -m1 "$PRAEFIX" android-shots/logcat.txt | grep -q "sicher nein"; then
-              echo "::error::die WebView laeuft nicht in einem sicheren Kontext — getUserMedia bliebe gesperrt"
-              exit 1
-            fi
-            if grep -m1 "$PRAEFIX" android-shots/logcat.txt | grep -q "mikro nein"; then
-              echo "::error::navigator.mediaDevices fehlt — die App kann nicht sprechen"
-              exit 1
-            fi
-            cp android/app/build/outputs/apk/debug/app-debug.apk android-shots/
+          # Der Runner fuehrt jede ZEILE dieses Skripts einzeln als `sh -c`
+          # aus -- eine Schleife ueber mehrere Zeilen bricht entzwei, und
+          # zwar erst, nachdem der Emulator zehn Minuten gebootet hat.
+          # Also ein Aufruf, und der Rest steht in der Datei.
+          script: bash scripts/android-pruefen.sh
 
       - uses: actions/upload-artifact@v6
         if: always()
