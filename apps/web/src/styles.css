@@ -1525,6 +1525,22 @@ html.lzi-app .pttBtn {
   font-size: 13px;
   line-height: 1.45;
 }
+.verbindenGefunden { display: flex; flex-direction: column; gap: 8px; }
+.verbindenKern {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--bg3);
+  color: var(--text);
+  text-align: left;
+}
+.verbindenKern svg { flex: none; color: var(--accent); }
+.verbindenKern span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.verbindenKern small { color: var(--text2); font-variant-numeric: tabular-nums; }
 .phoneSetupWechsel {
   background: transparent;
   border-color: transparent;

@@ -81,7 +81,12 @@ await an("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, device
 await an("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: THEME }] });
 // Die native Huelle vortaeuschen — VOR dem ersten Skript der Seite.
 await an("Page.addScriptToEvaluateOnNewDocument", {
-	source: `window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', platform: 'android' };`,
+	source: `window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', platform: 'android',
+		nativePromise: async (plugin, methode) => {
+			window.__suche = (window.__suche || []).concat(methode);
+			const { hostname, port } = new URL(${JSON.stringify(KERN)});
+			return methode === 'search' ? { cores: window.__suche.length < 5 ? [] : [{ name: 'Probe-Kern', hosts: ['127.0.0.2', hostname], port: Number(port) }] } : {};
+		} };`,
 });
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const js = async (ausdruck) => {
@@ -106,6 +111,18 @@ console.log("1) Verbindungsschritt sichtbar?");
 console.log("   Titel:", await js(`document.querySelector('.phoneSetupCard h1')?.textContent`));
 console.log("   Feld: ", await js(`document.querySelector('.phoneSetupInput')?.placeholder`));
 await schuss(`01-verbinden-${THEME}.png`);
+
+console.log("1b) Gefundener Kern: erst Suche, dann Liste; Antippen verbindet?");
+await js(`document.querySelector('.verbindenGefunden .phoneSetupHint')?.textContent`).then((text) => console.log("   zuerst:", text));
+await warte(5000);
+console.log("   Liste:", await js(`document.querySelector('.verbindenKern')?.innerText`));
+await schuss(`01b-gefunden-${THEME}.png`);
+await js(`document.querySelector('.verbindenKern').click()`);
+await warte(6000);
+console.log("   gespeicherte Adresse:", await js(`localStorage.getItem('lzi.kern')`), "· Suche beendet:", await js(`window.__suche.at(-1) === 'stop'`));
+await js(`localStorage.removeItem('lzi.kern'); localStorage.removeItem('lzi.kern.zuletzt')`);
+await an("Page.reload", {});
+await warte(1500);
 
 console.log("2) Falsche Adresse → klare Antwort?");
 await js(`(() => { const i = document.querySelector('.phoneSetupInput');

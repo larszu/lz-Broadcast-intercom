@@ -8,6 +8,7 @@
 
   Eingegeben wird, was `window.__lziAdresse` sagt; die CI nimmt den
   https-Einladungslink, weil genau der am Zertifikat scheitern kann.
+  Mit `window.__lziSuche` muss vorher die Suche im Netz den Kern nennen.
   Android spielt das Skript ueber die WebView-Fernsteuerung ein
   (scripts/android-durchlauf.mjs), iOS ueber die index.html der gebauten
   Simulator-App (scripts/ios-durchlauf.sh). Im Produkt steckt es nicht.
@@ -33,6 +34,11 @@
   };
   try {
     const feld = await warte("Verbindungsschritt", () => document.querySelector(".phoneSetupInput[inputmode=url]"));
+    if (window.__lziSuche) {
+      // Der Kern laeuft auf demselben Rechner und meldet sich per mDNS.
+      const kern = await warte("Fund im Netz", () => document.querySelector(".verbindenKern"), 60000);
+      melde(`gefunden: ${kern.innerText.replace(/\s+/g, " ")}`);
+    }
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(feld, window.__lziAdresse);
     feld.dispatchEvent(new Event("input", { bubbles: true }));
     await new Promise((r) => setTimeout(r, 200));

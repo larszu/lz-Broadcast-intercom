@@ -132,7 +132,7 @@ jobs:
       # Dass die App startet, beweist nicht, dass sie den Kern erreicht.
       - name: Kern starten
         run: |
-          MOCK_DEVICES=1 INTERCOM_MDNS=0 INTERCOM_DATA_DIR="$RUNNER_TEMP/kern" INTERCOM_ADMIN_PASSWORD=check-admin-password \
+          MOCK_DEVICES=1 INTERCOM_DATA_DIR="$RUNNER_TEMP/kern" INTERCOM_ADMIN_PASSWORD=check-admin-password \
             nohup node apps/server/dist/index.js > "$RUNNER_TEMP/kern.log" 2>&1 &
           for _ in $(seq 1 60); do
             if curl -skf --max-time 2 https://127.0.0.1:4443/api/state >/dev/null; then echo "Kern bereit"; exit 0; fi
@@ -142,10 +142,10 @@ jobs:
 
       # Der https-Einladungslink an die Netzadresse: ATS und Zertifikat greifen
       # hier wie auf dem Telefon.
-      - name: Verbinden und Mikrofon oeffnen
+      - name: Kern finden, verbinden und Mikrofon oeffnen
         run: |
           IP=$(ipconfig getifaddr en0 || echo 127.0.0.1)
-          scripts/ios-durchlauf.sh ios/App/build/dd/Build/Products/Debug-iphonesimulator/App.app "$UDID" "https://$IP:4443/?mode=client"
+          SUCHE=1 scripts/ios-durchlauf.sh ios/App/build/dd/Build/Products/Debug-iphonesimulator/App.app "$UDID" "https://$IP:4443/?mode=client"
 
       - uses: actions/upload-artifact@v6
         if: always()

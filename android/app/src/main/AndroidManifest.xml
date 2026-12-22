@@ -49,6 +49,9 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- „Kein Netz“ von „falsche Adresse“ unterscheiden koennen. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Den Kern per mDNS finden (CoreFinder.java): ohne MulticastLock
+         verwirft das WLAN die Antworten. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Mikrofon ist Pflicht, Telefonhardware nicht: so laeuft die App auch
          auf einem reinen WLAN-Tablet als Beltpack. -->
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
