@@ -68,6 +68,14 @@ export interface IngestEndpoint {
 	codec: string;
 }
 
+/** Where the core puts in the RTP packets of a voice it makes itself. */
+export interface VoiceInput {
+	payloadType: number;
+	ssrc: number;
+	readonly closed: boolean;
+	send(packet: Buffer): void;
+}
+
 const OPUS = { mimeType: "audio/opus", clockRate: 48000, channels: 2 } as const;
 const VP8 = { mimeType: "video/VP8", clockRate: 90000 } as const;
 const H264 = {
@@ -85,6 +93,8 @@ const ROUTER_CODECS = [
 // Fixed values a plain RTP source has to use; it cannot negotiate.
 const INGEST_AUDIO_PT = 100;
 const INGEST_VIDEO_PT = 102;
+
+const randomSsrc = () => 0x4c5a0000 + Math.floor(Math.random() * 0xffff);
 
 export class MediaError extends Error {}
 
@@ -237,7 +247,7 @@ export class MediaEngine {
 					comedia: true,
 				});
 				peer.plain.push(transport);
-				const ssrc = 0x4c5a0000 + Math.floor(Math.random() * 0xffff);
+				const ssrc = randomSsrc();
 				const producer = await transport.produce({
 					kind,
 					paused: true,
@@ -252,6 +262,52 @@ export class MediaEngine {
 			};
 			const audio = await open("audio", OPUS, INGEST_AUDIO_PT);
 			return video ? { audio, video: await open("video", video === "h264" ? H264 : VP8, INGEST_VIDEO_PT) } : { audio };
+		});
+	}
+
+	/**
+	 * A voice the core makes itself (announcements): the RTP comes from this
+	 * process instead of a transport. From here on it is a producer like a
+	 * station's — paused while silent, and only its recipients may consume it.
+	 */
+	openVoice(peerId: string): Promise<VoiceInput> {
+		return this.run(async () => {
+			if (this.closed) throw new MediaError("Media engine is closed");
+			this.direct ??= await this.router.createDirectTransport();
+			const ssrc = randomSsrc();
+			const producer = await this.direct.produce({
+				kind: "audio",
+				paused: true,
+				rtpParameters: {
+					codecs: [{ ...OPUS, payloadType: INGEST_AUDIO_PT }],
+					encodings: [{ ssrc }],
+					rtcp: { cname: `voice-${peerId}` },
+				},
+			});
+			await this.adopt(peerId, this.peer(peerId), producer);
+			return {
+				payloadType: INGEST_AUDIO_PT,
+				ssrc,
+				get closed() {
+					return producer.closed;
+				},
+				send: (packet) => {
+					if (!producer.closed) producer.send(packet);
+				},
+			};
+		});
+	}
+
+	/**
+	 * Whether everyone who was told about this talker has its consumer running.
+	 * A listener's first packets are lost before that.
+	 */
+	allListening(deviceId: string): boolean {
+		const producer = this.peers.get(deviceId)?.producers.get("audio");
+		if (!producer || producer.paused) return false;
+		return [...(this.announced.get(producer.id)?.keys() ?? [])].every((id) => {
+			const consumer = this.peers.get(id)?.consumers.get(producer.id);
+			return consumer !== undefined && !consumer.paused;
 		});
 	}
 

@@ -191,7 +191,8 @@ export class IntercomConnection {
 	// ── Convenience accessors over the current state ────────────────────────────
 
 	devices() {
-		return this.state ? Object.values(this.state.devices || {}) : []
+		// The announcing voice (`virtual`) has no keys to press.
+		return this.state ? Object.values(this.state.devices || {}).filter((d) => !d.virtual) : []
 	}
 
 	users() {

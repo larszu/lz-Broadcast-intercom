@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
+import { directTalkUserId } from "@broadcast/shared";
 import type { AudioChunkPayload } from "./useIntercomStore";
 
 /**
  * Decodes a base64 Int16 PCM payload, resamples to the AudioContext rate,
- * and schedules it for gapless playback using a running timestamp cursor.
+ * and schedules it for gapless playback using a running timestamp cursor —
+ * one per talker, so that two people at once are mixed and not queued.
  */
 export function useAudioPlayback(
   setAudioChunkHandler: (fn: ((p: AudioChunkPayload) => void) | null) => void,
@@ -12,7 +14,7 @@ export function useAudioPlayback(
 ) {
   const ctxRef = useRef<AudioContext | null>(null);
   const gainRef = useRef<GainNode | null>(null);
-  const nextTimeRef = useRef(0);
+  const nextTimeRef = useRef(new Map<string, number>());
   const listenRef = useRef(listenChannels);
 
   useEffect(() => {
@@ -27,14 +29,17 @@ export function useAudioPlayback(
       gain.connect(ctx.destination);
       ctxRef.current = ctx;
       gainRef.current = gain;
-      nextTimeRef.current = 0;
+      nextTimeRef.current.clear();
     }
     return ctxRef.current;
   }
 
   const playChunk = useCallback((payload: AudioChunkPayload) => {
     const listen = listenRef.current;
-    if (listen && listen.size > 0 && !listen.has(payload.channelId)) return;
+    // An all-call and a word to this person are on no channel; the core has
+    // already decided that they are meant for this station.
+    const onChannel = payload.channelId !== "all" && directTalkUserId(payload.channelId) === null;
+    if (onChannel && listen && listen.size > 0 && !listen.has(payload.channelId)) return;
 
     try {
       const ctx = ensureCtx();
@@ -84,9 +89,9 @@ export function useAudioPlayback(
 
       const now = ctx.currentTime;
       // Allow a small look-ahead buffer (50ms) to avoid gaps on slow JS
-      const startAt = Math.max(now + 0.01, nextTimeRef.current);
+      const startAt = Math.max(now + 0.01, nextTimeRef.current.get(payload.fromDeviceId) ?? 0);
       source.start(startAt);
-      nextTimeRef.current = startAt + buffer.duration;
+      nextTimeRef.current.set(payload.fromDeviceId, startAt + buffer.duration);
     } catch {
       // Ignore playback errors (e.g. context not yet allowed)
     }

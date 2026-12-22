@@ -510,6 +510,7 @@ input[type="range"]:disabled {
 .phoneMicReleaseBtn { white-space: nowrap; background: rgba(224,82,96,0.1); border-color: rgba(224,82,96,0.4); color: var(--danger); }
 .phoneMicReleaseBtn:hover { background: rgba(224,82,96,0.18); border-color: var(--danger); }
 .phoneBanner { font-size: 12px; padding: 7px 10px; border-radius: 0; background: var(--bg3); }
+.phoneDirectTalk { display: flex; align-items: center; gap: 8px; margin: 8px 16px 0; font-size: 14px; font-weight: 600; }
 .phoneBanner.statusWarn { color: var(--warning); background: #1e1400; border: 1px solid rgba(244,162,97,0.2); }
 /* Der Weg zur HTTPS-Adresse (#23). Als Bedienpunkt behandelt und nicht als
    Fliesstext-Link: er wird am Handy mit dem Finger getroffen, also gilt die

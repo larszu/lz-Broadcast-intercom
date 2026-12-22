@@ -9,6 +9,7 @@ interface Props {
 export function MatrixView({ state, api }: Props) {
   const { t } = useLang();
   const devices = Object.values(state.devices) as BeltpackDevice[];
+  const listeners = devices.filter((d) => !d.virtual);
   const channels = Object.values(state.channels) as Channel[];
   const routes = state.matrixRoutes;
 
@@ -27,7 +28,7 @@ export function MatrixView({ state, api }: Props) {
     });
   }
 
-  if (devices.length === 0 || channels.length === 0) {
+  if (listeners.length === 0 || channels.length === 0) {
     return (
       <div className="viewPanel">
         <h2>{t.matrixTitle}</h2>
@@ -46,7 +47,7 @@ export function MatrixView({ state, api }: Props) {
           <thead>
             <tr>
               <th>{t.matrixFromTo}</th>
-              {devices.map((d) => (
+              {listeners.map((d) => (
                 channels.map((ch) => (
                   <th key={`${d.id}-${ch.id}`} title={`${d.label} / ${ch.name}`}>
                     <div>{d.label}</div>
@@ -61,9 +62,9 @@ export function MatrixView({ state, api }: Props) {
               <tr key={from.id}>
                 <td className="matrixLabel">
                   <strong>{from.label}</strong>
-                  <span className={`badge ${from.transport}`}>{from.transport.toUpperCase()}</span>
+                  {!from.virtual && <span className={`badge ${from.transport}`}>{from.transport.toUpperCase()}</span>}
                 </td>
-                {devices.map((to) =>
+                {listeners.map((to) =>
                   channels.map((ch) => {
                     const active = isEnabled(from.id, to.id, ch.id);
                     const self = from.id === to.id;

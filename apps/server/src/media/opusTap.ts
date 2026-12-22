@@ -1,4 +1,5 @@
-// From RTP/Opus back to the 16 kHz PCM that Vosk and the PCM fallback expect.
+// From RTP/Opus back to the 16 kHz PCM that Vosk and the PCM fallback expect —
+// and from PCM to RTP/Opus for the voice the core makes itself.
 //
 // The core listens in on a talking station through a mediasoup direct
 // transport, which hands over whole RTP packets. No jitter buffer: packets are
@@ -21,35 +22,63 @@ export function rtpPayload(packet: Buffer): Buffer | null {
 export const TAP_SAMPLE_RATE = 16000;
 
 interface OpusCodec {
+	encode(pcm: Buffer, frameSize: number): Buffer;
 	decode(packet: Buffer): Buffer;
 	delete(): void;
+}
+type OpusConstructor = new (rate: number, channels: number, application?: number) => OpusCodec;
+
+let codec: OpusConstructor | null | undefined;
+
+/** The Opus library (optional dependency), or null when it is missing. */
+function loadCodec(): OpusConstructor | null {
+	if (codec === undefined) {
+		try {
+			codec = createRequire(import.meta.url)("opusscript") as OpusConstructor;
+		} catch {
+			codec = null;
+		}
+	}
+	return codec;
+}
+
+export const opusAvailable = (): boolean => loadCodec() !== null;
+
+export const OPUS_FRAME_MS = 20;
+const OPUS_VOIP = 2048;
+
+/** Mono speech to Opus, 20 ms per packet. Takes 16, 24 and 48 kHz as they are. */
+export class OpusSpeechEncoder {
+	private readonly codec: OpusCodec;
+	private readonly frameSize: number;
+
+	constructor(sampleRate: number) {
+		const Codec = loadCodec();
+		if (!Codec) throw new Error("opusscript is not installed");
+		this.codec = new Codec(sampleRate, 1, OPUS_VOIP);
+		this.frameSize = (sampleRate * OPUS_FRAME_MS) / 1000;
+	}
+
+	encode(frame: Buffer): Buffer {
+		return this.codec.encode(frame, this.frameSize);
+	}
+
+	close(): void {
+		this.codec.delete();
+	}
 }
 
 /** One decoder per talking station: Opus keeps state between packets. */
 export class OpusDecoders {
 	private readonly decoders = new Map<string, OpusCodec>();
-	private Codec: (new (rate: number, channels: number) => OpusCodec) | null | undefined;
-	/** Set when the decoder library is missing. */
-	unavailable?: string;
-
-	private load(): typeof this.Codec {
-		if (this.Codec !== undefined) return this.Codec;
-		try {
-			this.Codec = createRequire(import.meta.url)("opusscript");
-		} catch (error) {
-			this.Codec = null;
-			this.unavailable = `opusscript is not installed (${error instanceof Error ? error.message : String(error)})`;
-		}
-		return this.Codec;
-	}
 
 	get available(): boolean {
-		return Boolean(this.load());
+		return opusAvailable();
 	}
 
 	/** RTP packet in, mono Int16 PCM at 16 kHz out. Null for packets that carry no audio. */
 	decodeRtp(key: string, packet: Buffer): Buffer | null {
-		const Codec = this.load();
+		const Codec = loadCodec();
 		const payload = rtpPayload(packet);
 		if (!Codec || !payload) return null;
 		let decoder = this.decoders.get(key);

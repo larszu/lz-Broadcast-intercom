@@ -86,7 +86,7 @@ export const buttonLabel = (text, max = 12) => {
  * Farbnamen. `omitted` sagt je Gattung, wie viele nicht aufgenommen wurden.
  */
 export function derivePresets(state) {
-	const devices = toList(state?.devices)
+	const devices = toList(state?.devices).filter((d) => !d?.virtual)
 	const channels = toList(state?.channels)
 	const presets = {}
 	const omitted = { devices: Math.max(0, devices.length - MAX_PER_KIND), channels: 0 }

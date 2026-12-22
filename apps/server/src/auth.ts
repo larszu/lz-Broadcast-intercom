@@ -9,7 +9,7 @@
 // What stays open, on purpose: reading the state, the WebSocket of the
 // beltpacks (they come in by invite link) and the talktome login (it has its
 // own access keys).
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Express, NextFunction, Request, Response } from "express";
@@ -51,6 +51,12 @@ export class AdminStore {
 	private data: AdminFile = {};
 	private readonly file: string;
 	private readonly sessions = new Map<string, number>();
+	/**
+	 * Digest of the control key once it was accepted, in memory only. The slow
+	 * hash blocks the process for tens of milliseconds — too long to run it
+	 * for every key press and every announcement while audio passes through.
+	 */
+	private acceptedKey?: Buffer;
 	/** Set when the password comes from the environment: it cannot be changed in the UI. */
 	readonly fromEnvironment: boolean;
 
@@ -114,12 +120,14 @@ export class AdminStore {
 	async issueControlKey(): Promise<string> {
 		const key = generateAccessKey();
 		this.data.controlKey = seal(key);
+		this.acceptedKey = undefined;
 		await this.save();
 		return key;
 	}
 
 	async revokeControlKey(): Promise<void> {
 		delete this.data.controlKey;
+		this.acceptedKey = undefined;
 		await this.save();
 	}
 
@@ -128,7 +136,13 @@ export class AdminStore {
 	}
 
 	checkControlKey(candidate: unknown): boolean {
-		return matches(this.data.controlKey, typeof candidate === "string" ? candidate.trim().toLowerCase() : candidate);
+		if (typeof candidate !== "string" || !this.data.controlKey) return false;
+		const key = candidate.trim().toLowerCase();
+		const digest = createHash("sha256").update(key).digest();
+		if (this.acceptedKey && timingSafeEqual(this.acceptedKey, digest)) return true;
+		if (!matches(this.data.controlKey, key)) return false;
+		this.acceptedKey = digest;
+		return true;
 	}
 }
 
@@ -145,14 +159,25 @@ const OPEN_WRITES: Array<[string, RegExp]> = [
 	["POST", /^\/api\/admin\/(setup|login|logout)$/],
 	["POST", /^\/api\/v1\/companion\/auth\/login$/],
 ];
-/** What a Companion key may do besides pressing keys. */
-const CONTROL_WRITES: Array<[string, RegExp]> = [
+/** What the control key may do: press keys, load a show, announce. */
+const CONTROL_ACCESS: Array<[string, RegExp]> = [
 	["POST", /^\/api\/control\/action$/],
 	["PATCH", /^\/api\/devices\/[^/]+\/audio$/],
 	["POST", /^\/api\/configs\/load$/],
+	["POST", /^\/api\/announce$/],
+	["DELETE", /^\/api\/announce\/[^/]+$/],
+	["GET", /^\/api\/announce\/targets$/],
 ];
 /** Reads that show more than the running state. */
-const ADMIN_READS = [/^\/api\/fs\//, /^\/api\/access-keys$/, /^\/api\/transcript$/];
+const ADMIN_READS = [/^\/api\/fs\//, /^\/api\/access-keys$/, /^\/api\/transcript$/, /^\/api\/announce\//];
+
+/** The control key comes as `x-api-key` or as a bearer token. */
+function controlKeyOf(req: Request): string | undefined {
+	const header = req.headers.authorization;
+	if (header && /^bearer /i.test(header)) return header.slice(7);
+	const key = req.headers["x-api-key"];
+	return typeof key === "string" ? key : undefined;
+}
 
 const listed = (list: Array<[string, RegExp]>, req: Request) => list.some(([method, pattern]) => method === req.method && pattern.test(req.path));
 
@@ -171,7 +196,7 @@ export function attachAdmin(app: Express, store: AdminStore, event: (text: strin
 		const write = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
 		const needsAdmin = write ? !listed(OPEN_WRITES, req) : ADMIN_READS.some((pattern) => pattern.test(req.path));
 		if (!needsAdmin || isAdmin(req)) return next();
-		if (listed(CONTROL_WRITES, req) && store.checkControlKey(req.headers["x-api-key"])) return next();
+		if (listed(CONTROL_ACCESS, req) && store.checkControlKey(controlKeyOf(req))) return next();
 		res.status(401).json({
 			ok: false,
 			error: store.configured ? "Admin sign-in required" : "Set the admin password first",

@@ -1,5 +1,5 @@
 ﻿import { useMemo, useState } from "react";
-import type { CoreState, EventItem, BeltpackDevice } from "@broadcast/shared";
+import { talkTargetName, type CoreState, type EventItem, type BeltpackDevice } from "@broadcast/shared";
 import { TranscriptView } from "./TranscriptView";
 import { useLang } from "../i18n";
 
@@ -29,14 +29,15 @@ export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
   const devices = useMemo(() => Object.values(state.devices) as BeltpackDevice[], [state.devices]);
   const now = Date.now();
   const talkingCount = devices.filter((d) => d.talkChannelId).length;
-  const onlineCount = devices.filter((d) => d.lastSeenAt && now - d.lastSeenAt < 8000).length;
+  const stations = devices.filter((d) => !d.virtual);
+  const onlineCount = stations.filter((d) => d.lastSeenAt && now - d.lastSeenAt < 8000).length;
 
   return (
     <div className="monitorLayout">
       <div className="monitorStatusStrip">
         <span className="monitorStat">
           <span className={`statDot ${onlineCount > 0 ? "on" : "off"}`} />
-          {onlineCount}/{devices.length} {t.tabDeviceStatus}
+          {onlineCount}/{stations.length} {t.tabDeviceStatus}
         </span>
         {talkingCount > 0 && (
           <span className="monitorStat talking">
@@ -74,26 +75,26 @@ export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
                   <p className="emptyHint">{t.dashNoDevices}</p>
                 )}
                 {devices.map((d) => {
-                  const online = Boolean(d.lastSeenAt && now - d.lastSeenAt < 8000);
+                  const online = d.virtual || Boolean(d.lastSeenAt && now - d.lastSeenAt < 8000);
                   const talking = Boolean(d.talkChannelId);
                   const user = d.userId ? state.users[d.userId] : null;
-                  const talkCh = d.talkChannelId ? (state.channels[d.talkChannelId]?.name ?? d.talkChannelId) : null;
+                  const talkCh = d.talkChannelId ? talkTargetName(state, d.talkChannelId) : null;
 
                   return (
                     <div key={d.id} className={`deviceCard ${online ? "online" : "offline"} ${talking ? "talking" : ""}`}>
                       <div className="deviceCardHeader">
                         <span className={`onlineDot ${online ? "on" : "off"}`} />
                         <strong className="deviceCardName">{d.label}</strong>
-                        <span className={`transportBadge ${d.transport}`}>{d.transport === "wifi" ? "WiFi" : "ETH"}</span>
+                        {!d.virtual && <span className={`transportBadge ${d.transport}`}>{d.transport === "wifi" ? "WiFi" : "ETH"}</span>}
                       </div>
 
                       <div className="deviceCardMeta">
-                        <span className="dcMetaUser">👤 {user?.name ?? "—"}</span>
+                        <span className="dcMetaUser">{d.virtual ? t.announcerTitle : `👤 ${user?.name ?? "—"}`}</span>
                         {talkCh && <span className="dcMetaTalking">🎙 {talkCh}</span>}
                         {!talkCh && <span className="dcMetaIdle">—</span>}
                       </div>
 
-                      {d.battery && <BatteryBar pct={d.battery.percent} charging={d.battery.charging} />}
+                      {!d.virtual && d.battery && <BatteryBar pct={d.battery.percent} charging={d.battery.charging} />}
                     </div>
                   );
                 })}

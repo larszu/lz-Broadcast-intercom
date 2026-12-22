@@ -32,13 +32,14 @@ publishes by itself — nothing in this repo needs changing.
 - **Direct calls** — temporary 1:1 channels that auto-open when a user initiates a call, no pre-configuration on the receiver side
 - **User Profiles / Presets** — per-user slot configuration (which groups/direct targets/system channels appear on each slot)
 - **Role-based permissions** — `admin`, `director`, `operator`, `talent` roles gate talk/listen/transcription and management rights
-- **Admin sign-in** — setup, users, keys and every other change need the admin. The password is set at first start (there is no default; at least 10 characters), the session is an HttpOnly cookie for twelve hours. The first start also shows where the core is reachable and takes the first partylines. Reading the state and the beltpacks' own WebSocket stay open: beltpacks come in by invite link. Bitfocus Companion gets a **control key** (Setup → Settings & Logs) that may press keys and nothing else
+- **Admin sign-in** — setup, users, keys and every other change need the admin. The password is set at first start (there is no default; at least 10 characters), the session is an HttpOnly cookie for twelve hours. The first start also shows where the core is reachable and takes the first partylines. Reading the state and the beltpacks' own WebSocket stay open: beltpacks come in by invite link. Bitfocus Companion gets a **control key** (Setup → Settings & Logs) that may press keys, load a show and make the [announcements](#announcements-from-another-program) the admin has allowed — nothing else
 - **Found without an address** — the core announces itself by mDNS as `_lzintercom._tcp` with its HTTPS port, media port and certificate fingerprint
 - **Device Manager** — hardware beltpacks (Ethernet/DECT/WiFi) with full config; browser beltpacks via invite link, which the admin can **revoke** (removed and refused until restored; the phone says so and reconnects by itself once restored)
 - **Companion / Stream Deck control** — REST control endpoint plus a ready-to-use [Bitfocus Companion module](companion-module/) (`companion-module/`)
 - **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks until *Clear transcript*
 - **Keyword rules** (Setup → Automation) — a word or phrase in a transcript line sends an **OSC** message (UDP; address, then text, channel, speaker, keyword as strings) or a **webhook** (POST JSON), optionally only for one channel; whole words only, at most once per second per rule, a *Test* button sends a sample line. Stored in the show config; REST under `/api/automation/rules`
 - **Live captions** (Setup → Automation) — every transcript line of all or chosen channels goes out immediately as one **OSC** message, by default `/lzvm/caption s:text` to [LZ Vision Mixer](https://github.com/larszu/lz-vision-mixer) (`127.0.0.1:4210`), which shows it in its captions graphic; optionally as "Speaker: text" and with a layer number as a second `i` argument; at most 10 lines per second, a *Test* button sends a sample caption. Stored in the show config; REST `GET`/`PATCH /api/automation/captions`, `POST /api/automation/captions/test`
+- **Announcements** (Setup → Automation) — another program, such as the auto director of LZ Camera Bridge, speaks short WAV sentences into a channel or to one person. The voice is a station with a name, talk rights and matrix like any other, off until the admin allows a target; people who talk come first. See [Announcements](#announcements-from-another-program)
 - **Plugin Bridge** — optional VST/audio plugin integration via WebSocket
 - **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. Optional like Vosk — without it the core stays on PCM over WebSocket; `GET /api/media/status` says which path is active. The core listens in on a talking station itself (Opus decoded to 16 kHz PCM), so **transcription, keyword rules and live captions** follow what is actually said on the channel, a line ends when the talk ends, and listeners that cannot receive WebRTC still get the audio as PCM. The **browser beltpack** talks and listens this way: the microphone is sent as Opus only while the station talks (no RTP leaves the browser otherwise), also when a Companion key opens the talk; if WebRTC cannot be set up it keeps working over PCM. After a reconnect the beltpack registers again by itself. The **desktop app** (Electron 45, Node 24) carries the engine's worker for Windows x64 and for both macOS architectures; the release run starts the packaged app and fails if it comes up without it
 - **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
@@ -272,6 +273,61 @@ The first packet decides where a port accepts RTP from; the ports are not
 encrypted — keep them inside the production network. Listeners that cannot
 receive WebRTC do not get the feed.
 
+## Announcements from another program
+
+An auto director, a show control or any script can say something over the
+intercom: it sends a finished WAV file, the core speaks it.
+
+First, once, as admin: under **Setup → Automation → Announcements** tick where
+the voice may talk (nothing is ticked at the start) and give it a name, and
+under **Settings & Logs** create the control key.
+
+```bash
+KEY=xxxxx-xxxxx-xxxxx-xxxxx-xxxxx
+
+# Where may it talk?
+curl -H "Authorization: Bearer $KEY" http://localhost:4001/api/announce/targets
+#  -> [{"id":"ch2","name":"CAM","kind":"channel"},{"id":"user-ben","name":"Ben","kind":"user"}]
+
+# macOS makes a fitting file without playing it; piper or espeak-ng plus ffmpeg do as well
+say -o cue.wav --file-format=WAVE --data-format=LEI16@24000 "Camera two, stand by"
+
+curl -X POST "http://localhost:4001/api/announce?channel=CAM&priority=normal&text=Camera%20two%2C%20stand%20by" \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: audio/wav" --data-binary @cue.wav
+#  -> 202 {"id":"913e9d8f-…","durationMs":1749}
+
+curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4001/api/announce/913e9d8f-…
+```
+
+- **Target**: `channel=` or `user=`, each by id or name (any case). `user`
+  reaches all stations of that person, whatever they listen to; the beltpack
+  shows who is talking to it.
+- **File**: WAV, PCM 16 bit, mono, 16, 24 or 48 kHz, at most 15 s and 2 MB. The
+  header must be right — a WAV written into a pipe carries no sizes and is refused.
+- **People come first.** While someone talks on the channel (or calls everyone),
+  a `normal` announcement waits up to two seconds and is then dropped; one that
+  is already running stops. `priority=high` does not wait and is heard along.
+- **One voice, one sentence at a time.** The rest waits, `high` before `normal`;
+  more than five or more than 15 s of waiting sound is answered with 429.
+- `text` (up to 500 characters) goes into the transcript as it is; the synthetic
+  voice is not recognised again. **Keyword rules do not fire on announcements**,
+  so a rule cannot trigger itself in a circle.
+
+| Status | Meaning |
+|---|---|
+| 202 | accepted: `{ id, durationMs }` — dropping it later shows in the event log |
+| 400 | file or parameters not usable, or a name that fits more than one target |
+| 401 / 403 | no valid key / target not allowed |
+| 404 | unknown target; for `DELETE`: neither waiting nor running |
+| 409 | the Emergency channel needs its own permission |
+| 413 / 429 | too long or too large / too much waiting |
+
+Listeners get it as Opus over WebRTC or, where that is not possible, as PCM over
+the WebSocket. If a listener has to open its receiving side first, the voice
+waits for it (up to 250 ms), so that the first word is not lost. `npm run
+test:browser` prints the time from the request to the first sound in the
+browser; on one machine that is 30 to 70 ms.
+
 ## talktome-compatible clients
 
 The core speaks the client protocol of [talktome](https://github.com/thepoison606/talktome)
@@ -503,7 +559,8 @@ pushes `state` / `event` messages on every change.
 Every `POST`, `PATCH`, `PUT` and `DELETE` needs the admin session, and so do
 `GET /api/fs/list`, `/api/transcript` and `/api/access-keys`. Exceptions: the
 sign-in itself, the talktome login, and — with the control key —
-`/api/control/action`, `PATCH /api/devices/:id/audio` and `/api/configs/load`.
+`/api/control/action`, `PATCH /api/devices/:id/audio`, `/api/configs/load` and
+`/api/announce`. The key comes as `x-api-key` or as `Authorization: Bearer`.
 
 | Method | Path | Description |
 |---|---|---|
@@ -525,7 +582,7 @@ sign-in itself, the talktome login, and — with the control key —
 | GET | `/api/admin/status` | `{ configured, loggedIn, … }` |
 | POST | `/api/admin/setup` \| `/login` \| `/logout` | Set the first password `{ password }` (only while none is set) / sign in / sign out |
 | PUT | `/api/admin/password` | Change it `{ current, next }`; every session ends |
-| POST/DELETE | `/api/admin/control-key` | Create (answered once in clear) / revoke the Companion control key, sent as `x-api-key` |
+| POST/DELETE | `/api/admin/control-key` | Create (answered once in clear) / revoke the control key for Companion and announcing programs |
 | GET | `/api/access-keys` | Which users have an access key (no secrets) |
 | POST/DELETE | `/api/users/:id/access-key` | Create or replace the user's access key (answered once in clear) / revoke it and end its sessions |
 | POST | `/api/v1/companion/auth/login` | talktome protocol: `{ name, password }` → 12-hour token; at most 10 failures per minute and address |
@@ -534,6 +591,9 @@ sign-in itself, the talktome login, and — with the control key —
 | DELETE | `/api/feeds/:id` | Delete a feed and end its media |
 | POST/DELETE | `/api/feeds/:id/ingest` | Open plain RTP ports for the feed `{ video?: "vp8" \| "h264" }` / close the source |
 | POST | `/api/control/action` | Companion control action |
+| POST/DELETE | `/api/announce`, `/api/announce/:id` | Speak a WAV file into a channel or to a person / cancel it ([details](#announcements-from-another-program)) |
+| GET | `/api/announce/targets` | Where announcements are allowed: `[{ id, name, kind }]` |
+| GET/PATCH | `/api/automation/announcer` | Name and rights of the announcing voice `{ name, channelIds, allowPeople, allowEmergency }` |
 | PATCH | `/api/matrix` | Set a matrix route (from → to on channel) |
 | GET/PATCH | `/api/audio/plugin-bridge` | Plugin bridge config |
 | GET | `/api/transcription/status` | Vosk model / module status |

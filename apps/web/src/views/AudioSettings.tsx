@@ -72,7 +72,7 @@ function DeviceAudio({ device, api }: { device: BeltpackDevice; api: Props["api"
 
 export function AudioSettings({ state, api }: Props) {
   const { t } = useLang();
-  const devices = Object.values(state.devices) as BeltpackDevice[];
+  const devices = (Object.values(state.devices) as BeltpackDevice[]).filter((d) => !d.virtual);
   return (
     <div className="viewPanel">
       <h2>{t.audioTitle}</h2>

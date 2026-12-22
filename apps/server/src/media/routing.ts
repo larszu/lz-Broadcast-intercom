@@ -2,7 +2,7 @@
 //
 // The rule stood twice in index.ts (talk event text and PCM relay) and would
 // have stood a third time in the media engine. All three now call this.
-import type { CoreState } from "@broadcast/shared";
+import { directTalkUserId, type CoreState } from "@broadcast/shared";
 
 export const ALL_CALL = "all";
 
@@ -19,12 +19,15 @@ export function matrixAllows(state: RoutingState, fromDeviceId: string, toDevice
 /** Device ids that hear `senderDeviceId` talking on `channelId`. Never the sender. */
 export function talkRecipients(state: RoutingState, senderDeviceId: string, channelId: string): string[] {
 	const isAllCall = channelId === ALL_CALL;
+	const toUserId = directTalkUserId(channelId);
 	return Object.values(state.devices)
 		.filter(
 			(device) =>
 				device.id !== senderDeviceId &&
+				!device.virtual &&
 				(isAllCall ||
-					(device.listenChannelIds.includes(channelId) && matrixAllows(state, senderDeviceId, device.id, channelId))),
+					((toUserId !== null ? device.userId === toUserId : device.listenChannelIds.includes(channelId)) &&
+						matrixAllows(state, senderDeviceId, device.id, channelId))),
 		)
 		.map((device) => device.id);
 }
