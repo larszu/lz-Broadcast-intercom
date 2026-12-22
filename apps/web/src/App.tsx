@@ -8,22 +8,32 @@ import { AdminGate, adminSignOut } from "./views/AdminGate";
 import { MonitorView } from "./views/MonitorView";
 import { ConfigView } from "./views/ConfigView";
 import { FirstStartWizard } from "./views/FirstStartWizard";
+import { UpdateDialog, UpdateHint } from "./views/DesktopUpdate";
 import { FuehrungsHost } from "./views/FuehrungsHost";
 import { useFuehrung, fuehrungStarten, fuehrungErledigt } from "./lib/fuehrung";
 import { useLang } from "./i18n";
-import signet from "./assets/brand/lzm_signet_offwhite_tally.svg";
+import { DarstellungSegment } from "./views/DarstellungSegment";
+import { useDarstellung } from "./lib/darstellung";
+import { Signet } from "./views/Marke";
 
 type Page = "monitor" | "setup";
 
 export default function App() {
+  /*
+    Die Darstellung wird hier ganz oben gesetzt und nicht erst dort, wo der
+    Umschalter steht: sonst traegt die Anmeldemaske und der erste Schritt am
+    Beltpack noch die Systemvorgabe, und die gewaehlte Helligkeit springt
+    erst mit der zweiten Ansicht um.
+  */
+  useDarstellung();
   const params = new URLSearchParams(window.location.search);
   const isStation = params.get("mode") === "client" || ["phone", "web", "feed"].includes(params.get("client") || "");
   // Beltpacks and feed sources come in by link; only the admin's side has a door.
-  return isStation ? <Console /> : <AdminGate><Console /></AdminGate>;
+  return isStation ? <Console /> : <><AdminGate><Console /></AdminGate><UpdateDialog /></>;
 }
 
 function Console() {
-  const { state, setState, events, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
+  const { state, setState, connected, connection, mediaStatus, sendWs, api, setMediaHandler } = useIntercomStore();
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
   const isClientMode = searchParams.get("mode") === "client"
@@ -93,7 +103,7 @@ function Console() {
   }
 
   if (isClientMode) {
-    return <PhoneClient state={state} sendWs={sendWs} connected={connected} setAudioChunkHandler={setAudioChunkHandler} connection={connection} mediaStatus={mediaStatus} setMediaHandler={setMediaHandler} />;
+    return <PhoneClient state={state} sendWs={sendWs} connected={connected} connection={connection} mediaStatus={mediaStatus} setMediaHandler={setMediaHandler} />;
   }
 
   if (showStart) {
@@ -105,7 +115,7 @@ function Console() {
     <div className="appLayout">
       <header className="appTopBar">
         <div className="topBarBrand">
-          <img className="brandSignet" src={signet} alt="" aria-hidden="true" />
+          <Signet className="brandSignet" />
           <span className="brandName">{t.appTitle}</span>
           <span className={`connPill ${connected ? "on" : "off"}`}>
             {connected ? t.dashOnline : t.dashOffline}
@@ -129,9 +139,11 @@ function Console() {
         </nav>
 
         <div className="topBarActions">
+          <UpdateHint />
           <span className="configLabel">{state.activeConfig.name}</span>
           <button className="topBarBtn" onClick={saveConfig}>{t.configSave}</button>
           <button className="topBarBtn" onClick={() => setShowSaveAs((s) => !s)}>{t.configSaveAs}</button>
+          <DarstellungSegment />
           <button className="topBarBtnIcon" title={t.configHelpTip} onClick={() => setShowWizard(true)}>?</button>
           <button className="topBarBtn adminSignOut" onClick={() => { void adminSignOut(); }}>{t.adminSignOut}</button>
         </div>
@@ -155,12 +167,13 @@ function Console() {
         {page === "monitor" && (
           <MonitorView
             state={state}
-            events={events}
+            events={state.events}
             api={api}
+            mediaStatus={mediaStatus}
           />
         )}
         {page === "setup" && (
-          <ConfigView state={state} events={events} api={api} />
+          <ConfigView state={state} events={state.events} api={api} />
         )}
       </main>
 

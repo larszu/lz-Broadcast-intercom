@@ -129,6 +129,21 @@ async function run() {
 	check("control missing action → 400", (await api("POST", "/api/control/action", {})).status === 400);
 	check("control unknown device → 404", (await api("POST", "/api/control/action", { action: "ptt_start", deviceId: "nope" })).status === 404);
 
+	// ── A show saved while somebody talks ──
+	const ptt = (action) => api("POST", "/api/control/action", { action, deviceId: "bp-smoke-1", slotIndex: 0 });
+	const talking = async () => (await api("GET", "/api/state")).json?.devices?.["bp-smoke-1"]?.talkChannelId;
+	const before = (await api("GET", "/api/state")).json?.activeConfig?.name;
+	await ptt("ptt_start");
+	const talkedOn = await talking();
+	await api("POST", "/api/configs/save", { name: "smoke-talk" });
+	await api("POST", "/api/configs/load", { name: "smoke-talk" });
+	check("loading a show does not cut off who is talking", Boolean(talkedOn) && (await talking()) === talkedOn);
+	await ptt("ptt_stop");
+	await api("POST", "/api/configs/load", { name: "smoke-talk" });
+	check("loading a show opens no talk that was open when it was saved", !(await talking()));
+	await api("POST", "/api/configs/save", { name: before });
+	check("the show for this check is gone again", (await api("DELETE", "/api/configs/smoke-talk")).status === 200);
+
 	// ── Misc endpoints ──
 	check("GET /api/network/hosts → 200", (await api("GET", "/api/network/hosts")).status === 200);
 	check("GET /api/transcription/status → 200", (await api("GET", "/api/transcription/status")).status === 200);
@@ -153,7 +168,23 @@ async function run() {
 
 	ws.send(JSON.stringify({ type: "direct_call", payload: { fromDeviceId: "ws-smoke-1", toUserId: "user-smoke" } }));
 	check("WS direct_call opens temp channel", Boolean(await nextMsg(ws, (m) => m.type === "temp_channel_opened" || (m.type === "state" && m.payload?.temporaryChannels?.length > 0), 4000).catch(() => null)));
+
+	// ── Who is there: connected without heartbeats, gone when the socket closes ──
+	const online = async (id) => (await api("GET", "/api/state")).json?.presence?.[id]?.online;
+	await api("POST", "/api/devices", { id: "smoke-paper", label: "Never connected" });
+	check("a connected station is online without heartbeats", (await online("ws-smoke-1")) === true);
+	check("a device that was only typed in is offline", (await online("smoke-paper")) === false);
+	await api("DELETE", "/api/devices/smoke-paper");
+	await api("PATCH", "/api/devices/ws-smoke-1/user", { userId: "" });
+	ws.send(JSON.stringify({ type: "set_talk", payload: { id: "ws-smoke-1", channelId: "ch1", active: true } }));
+	await new Promise((r) => setTimeout(r, 200));
 	ws.close();
+	await new Promise((r) => setTimeout(r, 300));
+	const lost = (await api("GET", "/api/state")).json;
+	check("a closed connection is offline at once", lost?.presence?.["ws-smoke-1"]?.online === false);
+	check("…and a short dropout does not end the talk", lost?.devices?.["ws-smoke-1"]?.talkChannelId === "ch1", JSON.stringify(lost?.devices?.["ws-smoke-1"]?.talkChannelId));
+	await new Promise((r) => setTimeout(r, 5500));
+	check("a station that stays away no longer talks", !(await api("GET", "/api/state")).json?.devices?.["ws-smoke-1"]?.talkChannelId);
 
 	// ── Intercom-Plan aus dem AV-Planner (B-41.2) ──
 	// Der Plan bringt eine Konferenz mit, die es schon gibt ("DIR", hier klein
@@ -230,7 +261,7 @@ async function run() {
 	if (pgm) await api("DELETE", `/api/channels/${pgm.id}`);
 	if (regie) await api("DELETE", `/api/users/${regie.id}`);
 
-	// ── Transcript: bookmarks and export ──
+	// ── Transcript: settings, bookmarks and export ──
 	// Speech needs a Vosk model, which CI does not have; a bookmark goes into
 	// the same log, so it proves the export path end to end.
 	const mark = await api("POST", "/api/transcript/bookmark", { note: "SMOKE cue 34 late" });
@@ -243,7 +274,16 @@ async function run() {
 	const srt = await (await fetch(`${BASE}/api/transcript?format=srt`)).text();
 	check("transcript SRT has a cue with timing", /^1\n00:00:00,000 --> 00:00:0\d,\d{3}\nBOOKMARK: /m.test(srt));
 	check("transcript rejects an unknown format", (await fetch(`${BASE}/api/transcript?format=doc`)).status === 400);
+	// Off until the admin allows it, and nothing stays for good.
+	const transcription = async () => (await api("GET", "/api/state")).json?.transcription;
+	check("transcription is off by default", (await transcription())?.enabled === false);
+	check("a retention period of 0 or 1000 hours → 400", (await api("PATCH", "/api/transcription/settings", { retentionHours: 0 })).status === 400
+		&& (await api("PATCH", "/api/transcription/settings", { retentionHours: 1000 })).status === 400);
+	check("transcription switches on, the retention period stays", (await api("PATCH", "/api/transcription/settings", { enabled: true })).status === 200
+		&& JSON.stringify(await transcription()) === JSON.stringify({ enabled: true, retentionHours: 24 }));
+	check("…and off again", (await api("PATCH", "/api/transcription/settings", { enabled: false })).json?.transcription?.enabled === false);
 	check("transcript clears", (await api("DELETE", "/api/transcript")).status === 200 && ((await api("GET", "/api/transcript")).json?.entries ?? []).length === 0);
+	check("…from the event feed too", !((await api("GET", "/api/state")).json?.events ?? []).some((e) => e.type === "bookmark"));
 
 	// ── Browser beltpack as PWA ──
 	// Only when the core serves a web build (CI builds before the smoke test);
@@ -315,9 +355,9 @@ async function run() {
 	rws.close();
 	await api("DELETE", "/api/devices/web-smokerv");
 
-	// ── Media engine (Opus over WebRTC, or the PCM fallback) ──
+	// ── Media engine (Opus over WebRTC) ──
 	const media = await api("GET", "/api/media/status");
-	check("GET /api/media/status names the audio path", ["mediasoup", "ws-pcm"].includes(media.json?.engine), JSON.stringify(media.json));
+	check("the core has audio", media.json?.engine === "mediasoup", JSON.stringify(media.json));
 	const mws = await wsOpen();
 	const ask = (requestId, method, data) => {
 		mws.send(JSON.stringify({ type: "media_request", payload: { requestId, method, data } }));
@@ -376,6 +416,7 @@ async function run() {
 	check("changing something without the admin → 401", (await anon("POST", "/api/users", { id: "user-anon", name: "Anon" })).status === 401);
 	check("nothing was created", !(await api("GET", "/api/state")).json?.users?.["user-anon"]);
 	check("server file browser without the admin → 401", (await anon("GET", "/api/fs/list")).status === 401);
+	check("another spelling of the path is no way in → 401", (await anon("GET", "/API/fs/list")).status === 401 && (await anon("GET", "/api/transcript/")).status === 401 && (await anon("POST", "/API/admin/control-key")).status === 401);
 	check("transcript without the admin → 401", (await anon("GET", "/api/transcript?format=txt")).status === 401);
 	check("key list without the admin → 401", (await anon("GET", "/api/access-keys")).status === 401);
 	check("a second setup is refused", (await anon("POST", "/api/admin/setup", { password: "another-password-123" })).status === 409);
@@ -393,7 +434,8 @@ async function run() {
 	check("control key is issued once in clear", /^([a-z2-9]{5}-){4}[a-z2-9]{5}$/.test(controlKey || ""));
 	check("Companion with the key may press", (await anon("POST", "/api/control/action", { action: "emergency_stop" }, { "x-api-key": controlKey })).status === 200);
 	check("a wrong key may not", (await anon("POST", "/api/control/action", { action: "emergency_stop" }, { "x-api-key": "aaaaa-aaaaa-aaaaa-aaaaa-aaaaa" })).status === 401);
-	// Another program announces with the same key: on a channel, to a listener without WebRTC.
+	// Another program announces with the same key. That it is heard, and when,
+	// is checked with real browsers (test:browser).
 	const announce = async (query, body = toneWav(400)) => {
 		const res = await plainFetch(`${BASE}/api/announce?${query}`, { method: "POST", headers: { Authorization: `Bearer ${controlKey}`, "Content-Type": "audio/wav" }, body });
 		return { status: res.status, json: await res.json().catch(() => null) };
@@ -405,11 +447,9 @@ async function run() {
 	check("the voice is a station in the state", (await api("GET", "/api/state")).json?.devices?.["auto-director"]?.virtual === true);
 	const rule = (await api("POST", "/api/automation/rules", { keyword: "standby", action: { kind: "osc", host: "127.0.0.1", port: 9, address: "/smoke" } })).json?.rule;
 	const aws = await wsOpen();
-	const chunks = [];
 	const seen = { talk: false, line: false };
 	aws.on("message", (raw) => {
 		const m = JSON.parse(raw.toString());
-		if (m.type === "audio_chunk" && m.payload.fromDeviceId === "auto-director") chunks.push(m.payload);
 		if (m.type === "state" && m.payload.devices?.["auto-director"]?.talkChannelId === "ch3") seen.talk = true;
 		if (m.type === "event" && m.payload.type === "transcript" && m.payload.message === "[AUDIO] Auto director: Camera 2 standby") seen.line = true;
 	});
@@ -426,8 +466,6 @@ async function run() {
 	const said = await announce(`channel=audio&text=${encodeURIComponent("Camera 2 standby")}`);
 	check("announcement → 202 { id, durationMs }", said.status === 202 && said.json?.durationMs === 400 && typeof said.json?.id === "string", JSON.stringify(said.json));
 	await new Promise((r) => setTimeout(r, 900));
-	const heardBytes = chunks.reduce((sum, c) => sum + Buffer.from(c.audio, "base64").length, 0);
-	check("a listener without WebRTC hears all of it as PCM", heardBytes === toneWav(400).length - 44 && chunks.every((c) => c.sampleRate === 16000 && c.channelId === "ch3"), `${heardBytes} bytes`);
 	check("the voice is shown talking, and its sentence is in the transcript", seen.talk && seen.line, JSON.stringify(seen));
 	const later = (await api("GET", "/api/state")).json;
 	check("the voice is silent afterwards", !later?.devices?.["auto-director"]?.talkChannelId);

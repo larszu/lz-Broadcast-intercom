@@ -36,6 +36,8 @@ const OPUS = {
 let engine: MediaEngine;
 let port: number;
 const told: Array<{ to: string; message: MediaNotification }> = [];
+/** Told about a talker, but the engine did not list that talker for them at that moment. */
+const unlisted: string[] = [];
 const tap = { on: false, ended: [] as string[], packets: [] as Buffer[] };
 const feeds: Record<string, ActiveTalk> = {};
 const toldTo = (id: string) => told.filter((item) => item.to === id).map((item) => item.message.type);
@@ -47,7 +49,10 @@ before(async () => {
 		port,
 		talkOf: (id) => feeds[id] ?? activeTalk(state, id),
 		mayProduceVideo: (id) => id in feeds,
-		notify: (to, message) => told.push({ to, message }),
+		notify: (to, message) => {
+			told.push({ to, message });
+			if (message.type === "media_producer" && !engine.announcedTo(to).some((item) => item.producerId === message.payload.producerId)) unlisted.push(to);
+		},
 		tap: { wanted: () => tap.on, onRtp: (_id, packet) => tap.packets.push(Buffer.from(packet)), onEnd: (id) => tap.ended.push(id) },
 	});
 	assert.equal(started.status.engine, "mediasoup", JSON.stringify(started.status));
@@ -67,10 +72,10 @@ test("recipients: listeners of the channel, never the sender, matrix can cut a p
 	assert.equal(activeTalk(s, "a"), null);
 });
 
-test("a second engine on the same port falls back instead of throwing", async () => {
+test("a second engine on the same port says why instead of throwing", async () => {
 	const second = await startMediaEngine({ listenIps: ["127.0.0.1"], port, talkOf: () => null, notify: () => {} });
 	assert.equal(second.engine, null);
-	assert.equal(second.status.engine, "ws-pcm");
+	assert.equal(second.status.engine, "none");
 });
 
 test("talk resumes the producer and only entitled listeners may consume", async () => {
@@ -93,6 +98,7 @@ test("talk resumes the producer and only entitled listeners may consume", async 
 	assert.equal(a().paused, false);
 	assert.deepEqual(toldTo("b"), ["media_producer"]);
 	assert.deepEqual(toldTo("c"), []);
+	assert.deepEqual(unlisted, [], "whoever is told may ask at once who is talking, and gets the same answer");
 
 	await assert.rejects(engine.request("c", "consume", { producerId, rtpCapabilities: caps }), MediaError);
 	const consumer: any = await engine.request("b", "consume", { producerId, rtpCapabilities: caps });

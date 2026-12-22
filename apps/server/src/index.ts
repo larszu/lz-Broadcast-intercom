@@ -14,13 +14,14 @@ import { WebSocketServer } from "ws";
 import { atomicWrite, bakPath, readWithBackup } from "./configStore.js";
 import { zertifikatBesorgen } from "./tls.js";
 import { MediaError, startMediaEngine, type MediaEngine, type MediaStatus } from "./media/engine.js";
-import { ALL_CALL, activeTalk, talkRecipients, type ActiveTalk } from "./media/routing.js";
+import { activeTalk, talkRecipients, type ActiveTalk } from "./media/routing.js";
 import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { attachTalktomeCompat } from "./compat/talktome.js";
 import { AdminStore, attachAdmin } from "./auth.js";
 import { announceCore } from "./discovery.js";
+import { Presence } from "./presence.js";
 import { AnnounceError, Announcer, announcerFromBody, attachAnnounce, syncAnnouncerDevice } from "./announce.js";
-import { TRANSCRIPT_FORMATS, TranscriptLog, type TranscriptFormat } from "./transcriptLog.js";
+import { isTranscriptEvent, TRANSCRIPT_FORMATS, TranscriptLog, transcriptionFromBody, type TranscriptFormat } from "./transcriptLog.js";
 import {
 	CAPTION_MAX_PER_SECOND,
 	captionFeedError,
@@ -68,6 +69,8 @@ import {
 	applyAudioControl,
 	ANNOUNCER_DEVICE_ID,
 	defaultAnnouncer,
+	defaultTranscription,
+	isTranscribed,
 	directTalkUserId,
 	talkTargetName,
 	FEED_PEER_PREFIX,
@@ -277,6 +280,7 @@ function createInitialState(configName: string): CoreState {
 		pluginBridge: defaultPluginBridge(),
 		keywordRules: [],
 		captionFeed: defaultCaptionFeed(),
+		transcription: defaultTranscription(),
 		announcer: defaultAnnouncer(),
 		revokedDeviceIds: [],
 		events: [],
@@ -367,6 +371,11 @@ async function installVoskModel(url = DEFAULT_MODEL_URL, force = false): Promise
 
 function recognizerKey(deviceId: string, channelId: string): string {
 	return `${deviceId}::${channelId}`;
+}
+
+function recognizerOf(key: string): { deviceId: string; channelId: string } {
+	const at = key.lastIndexOf("::");
+	return { deviceId: key.slice(0, at), channelId: key.slice(at + 2) };
 }
 
 function parseVoskText(result: unknown): string {
@@ -498,17 +507,24 @@ function hydrateState(raw: Partial<CoreState>, configName: string, updatedAt?: n
 		pluginBridge: { ...defaultPluginBridge(), ...(raw.pluginBridge || {}) },
 		keywordRules: Array.isArray(raw.keywordRules) ? raw.keywordRules : [],
 		captionFeed: { ...defaultCaptionFeed(), ...(raw.captionFeed || {}) },
+		transcription: { ...defaultTranscription(), ...(raw.transcription || {}) },
 		announcer: { ...defaultAnnouncer(), ...(raw.announcer || {}) },
 		revokedDeviceIds: Array.isArray(raw.revokedDeviceIds) ? raw.revokedDeviceIds.map(String) : [],
 		feeds: raw.feeds && typeof raw.feeds === "object" ? raw.feeds : {},
-		events: raw.events || [],
+		// Files from before the retention period still hold transcript lines.
+		events: (raw.events || []).filter((event) => !isTranscriptEvent(event)),
 	};
 
 	Object.values(hydrated.devices).forEach((device) => {
 		device.audio = device.audio || defaultAudioSettings(device.transport);
 		device.listenChannelIds = device.listenChannelIds || ["ch1"];
 		device.channelIds = device.channelIds || ["ch1"];
-		device.transcriptionChannelIds = device.transcriptionChannelIds || [];
+		// A file may have been written while somebody talked. The talk belongs to
+		// that moment: read back, the station would be open without a key press.
+		device.talkChannelId = undefined;
+		// Up to v0.3.0 the browser beltpack chose transcription by itself. That
+		// was nobody's decision, so it does not count as one.
+		device.transcriptionChannelIds = raw.transcription ? device.transcriptionChannelIds || [] : [];
 	});
 
 	Object.values(hydrated.users).forEach((user) => {
@@ -558,7 +574,7 @@ async function saveConfig(configName?: string): Promise<void> {
 	// ATOMAR, nicht direkt: ein Absturz waehrend des Schreibens hinterliess
 	// vorher eine halbe Datei, und der Kern startete danach nicht mehr.
 	// Siehe `configStore.ts` fuer den ganzen Befund.
-	await atomicWrite(configFilePath(target), JSON.stringify(state, null, 2));
+	await atomicWrite(configFilePath(target), JSON.stringify({ ...state, sessions: {}, presence: undefined, events: state.events.filter((event) => !isTranscriptEvent(event)) }, null, 2));
 }
 
 async function loadConfig(configName: string): Promise<CoreState> {
@@ -678,7 +694,11 @@ function emit(message: ServerMessage): void {
 	});
 }
 
+/** Connected here, or over the talktome protocol, or sending heartbeats. */
+const presence = new Presence((deviceId) => mediaNotifiers.has(deviceId) || [...wsDeviceMap.values()].includes(deviceId));
+
 function emitState(): void {
+	state.presence = presence.of(state.devices, now());
 	emit({ type: "state", payload: state });
 	// Every state change passes here, so this is where the media engine
 	// learns who talks to whom now.
@@ -830,13 +850,6 @@ function sendToDevices(deviceIds: Iterable<string>, message: ServerMessage): voi
 	});
 }
 
-function relayAudioChunk(senderDeviceId: string, channelId: string, sampleRate: number, audio: string): void {
-	sendToDevices(talkRecipients(state, senderDeviceId, channelId), {
-		type: "audio_chunk",
-		payload: { fromDeviceId: senderDeviceId, channelId, sampleRate, audio },
-	});
-}
-
 /** Devices whose media notifications do not travel over the core's WebSocket. */
 const mediaNotifiers = new Map<string, (message: ServerMessage) => void>();
 
@@ -846,9 +859,9 @@ function notifyMedia(deviceId: string, message: ServerMessage): void {
 	else sendToDevices([deviceId], message);
 }
 
-// Opus over WebRTC (mediasoup) when available, otherwise PCM over this WebSocket.
+// Opus over WebRTC (mediasoup): the only audio path.
 let mediaEngine: MediaEngine | null = null;
-let mediaStatus: MediaStatus = { engine: "ws-pcm", reason: "not started yet" };
+let mediaStatus: MediaStatus = { engine: "none", reason: "not started yet" };
 
 let voskWarningEmitted = false;
 const transcriptLog = new TranscriptLog();
@@ -886,18 +899,24 @@ function runCaptionFeed(hit: TranscriptHit): void {
 	});
 }
 
-/** May this station's talk on the channel be transcribed? Rights first, then its own choice. */
-function transcriptionWanted(device: BeltpackDevice, channelId: string): boolean {
-	const assignedUser = ensureUser(device.userId);
-	if (assignedUser && !assignedUser.permissions.transcriptionChannelIds.includes(channelId)) {
-		return false;
+const transcriptionWanted = (device: BeltpackDevice, channelId: string): boolean => isTranscribed(state, device, channelId);
+
+/** A half-heard sentence is forgotten as soon as nobody wants it any more. */
+function dropUnwantedRecognizers(): void {
+	for (const key of [...voskRuntime.recognizers.keys()]) {
+		const { deviceId, channelId } = recognizerOf(key);
+		const device = ensureDevice(deviceId);
+		if (!device || !transcriptionWanted(device, channelId)) dropRecognizer(deviceId, channelId);
 	}
-	// An all-call belongs to no channel: it is written down when the station
-	// transcribes anything at all.
-	if (channelId === ALL_CALL) {
-		return (device.transcriptionChannelIds || []).length > 0;
-	}
-	return (device.transcriptionChannelIds || []).includes(channelId);
+}
+
+/** Deletes what is older than the retention period; true if the event list changed. */
+function pruneTranscript(before = now() - (state.transcription ?? defaultTranscription()).retentionHours * 3_600_000): boolean {
+	transcriptLog.prune(before);
+	const kept = state.events.filter((event) => !isTranscriptEvent(event) || event.ts >= before);
+	if (kept.length === state.events.length) return false;
+	state.events = kept;
+	return true;
 }
 
 function emitTranscriptLine(device: BeltpackDevice, channelId: string, text: string): void {
@@ -941,62 +960,27 @@ function transcribePcm(device: BeltpackDevice, channelId: string, sampleRate: nu
 	}
 }
 
-function handleTranscriptionAudio(payload: Extract<ClientMessage, { type: "transcribe_audio" }>["payload"]): void {
-	const device = ensureDevice(payload.id);
-	if (!device) {
-		console.error(`[Transcription] Device not found: ${payload.id} (known devices: ${Object.keys(state.devices).join(", ")})`);
-		return;
-	}
-
-	// Relay audio to all devices currently listening on this channel (independent of Vosk)
-	if (device.talkChannelId === payload.channelId || device.talkChannelId === "all") {
-		relayAudioChunk(payload.id, payload.channelId, payload.sampleRate || 16000, payload.audio);
-	}
-
-	if (!transcriptionWanted(device, payload.channelId)) {
-		return;
-	}
-	transcribePcm(device, payload.channelId, payload.sampleRate || 16000, Buffer.from(payload.audio, "base64"));
-}
-
 // ── Listening in on the WebRTC path ──────────────────────────────────────────
-// A station that talks over WebRTC sends Opus, not the PCM the recognizer and
-// the PCM-only listeners need. The core consumes it itself and decodes.
+// A station sends Opus, not the PCM the recognizer needs. The core consumes it
+// itself and decodes.
 const opusDecoders = new OpusDecoders();
-
-/** Recipients that are connected but cannot receive over WebRTC. */
-function pcmOnlyRecipients(senderDeviceId: string, channelId: string): string[] {
-	const connected = new Set(wsDeviceMap.values());
-	return talkRecipients(state, senderDeviceId, channelId).filter(
-		(id) => connected.has(id) && !mediaEngine?.canReceive(id),
-	);
-}
 
 function tapWanted(deviceId: string): boolean {
 	const device = ensureDevice(deviceId);
 	const channelId = device?.talkChannelId;
-	// The announcing voice needs no ear: its sentence and its PCM are known.
+	// The announcing voice needs no ear: its sentence is known.
 	if (!device || device.virtual || !channelId || !opusDecoders.available) return false;
-	return transcriptionWanted(device, channelId) || pcmOnlyRecipients(deviceId, channelId).length > 0;
+	return transcriptionWanted(device, channelId);
 }
 
 function handleTappedRtp(deviceId: string, packet: Buffer): void {
 	const device = ensureDevice(deviceId);
 	const channelId = device?.talkChannelId;
-	if (!device || !channelId) return;
+	if (!device || !channelId || !transcriptionWanted(device, channelId)) return;
 	const pcm = opusDecoders.decodeRtp(deviceId, packet);
 	if (!pcm || pcm.length === 0) return;
-	const fallback = pcmOnlyRecipients(deviceId, channelId);
-	if (fallback.length > 0) {
-		sendToDevices(fallback, {
-			type: "audio_chunk",
-			payload: { fromDeviceId: deviceId, channelId, sampleRate: TAP_SAMPLE_RATE, audio: pcm.toString("base64") },
-		});
-	}
-	if (transcriptionWanted(device, channelId)) {
-		tappedChannel.set(deviceId, channelId);
-		transcribePcm(device, channelId, TAP_SAMPLE_RATE, pcm);
-	}
+	tappedChannel.set(deviceId, channelId);
+	transcribePcm(device, channelId, TAP_SAMPLE_RATE, pcm);
 }
 
 /** deviceId -> channel whose recognizer still holds an unfinished line */
@@ -1110,6 +1094,7 @@ function handleMessage(message: ClientMessage): void {
 				return;
 			}
 			device.lastSeenAt = now();
+			presence.beat(device.id, device.lastSeenAt);
 			device.battery = { ...device.battery, ...message.payload.battery };
 			device.network = { ...device.network, ...message.payload.network };
 			emitEvent("heartbeat", `Heartbeat ${device.label} (${device.transport})`);
@@ -1190,20 +1175,10 @@ function handleMessage(message: ClientMessage): void {
 				? filterByPermissions(uniqueKnownChannels(message.payload.channelIds), assignedUser.permissions.transcriptionChannelIds)
 				: uniqueKnownChannels(message.payload.channelIds);
 
-			const previous = new Set(device.transcriptionChannelIds || []);
 			device.transcriptionChannelIds = filtered;
-
-			previous.forEach((channelId) => {
-				if (!filtered.includes(channelId)) {
-					dropRecognizer(device.id, channelId);
-				}
-			});
+			dropUnwantedRecognizers();
 
 			emitEvent("assign", `${device.label} transcription -> ${device.transcriptionChannelIds.join(", ") || "NONE"}`);
-			break;
-		}
-		case "transcribe_audio": {
-			handleTranscriptionAudio(message.payload);
 			break;
 		}
 		case "set_user": {
@@ -1389,33 +1364,16 @@ talktomeCompat.attach(server);
 
 // ─── Announcements from other programs (auto director, show control) ─────────
 
-/** A station that can be on air: connected, or sending heartbeats. */
-function stationPresent(deviceId: string): boolean {
-	return (
-		mediaNotifiers.has(deviceId) ||
-		[...wsDeviceMap.values()].includes(deviceId) ||
-		now() - (state.devices[deviceId]?.lastSeenAt ?? 0) < 10_000
-	);
-}
-
 announcer = new Announcer({
 	state: () => state,
 	engine: () => mediaEngine,
-	present: stationPresent,
+	present: (deviceId) => presence.online(deviceId, now()),
 	talk: (talkChannelId) => {
 		const device = ensureDevice(ANNOUNCER_DEVICE_ID);
 		if (!device) return;
 		device.talkChannelId = talkChannelId;
 		if (talkChannelId) device.lastSeenAt = now();
 		routeTalkEvent(device.id, talkChannelId);
-	},
-	sendPcm: (channelId, sampleRate, pcm, opus) => {
-		const to = opus ? pcmOnlyRecipients(ANNOUNCER_DEVICE_ID, channelId) : talkRecipients(state, ANNOUNCER_DEVICE_ID, channelId);
-		if (to.length === 0) return;
-		sendToDevices(to, {
-			type: "audio_chunk",
-			payload: { fromDeviceId: ANNOUNCER_DEVICE_ID, channelId, sampleRate, audio: pcm.toString("base64") },
-		});
 	},
 	line: (channelId, text) => {
 		const device = ensureDevice(ANNOUNCER_DEVICE_ID);
@@ -1615,7 +1573,22 @@ app.get("/api/transcription/status", (_req, res) => {
 	});
 });
 
+app.patch("/api/transcription/settings", async (req, res) => {
+	const next = transcriptionFromBody(req.body, state.transcription ?? defaultTranscription());
+	if (typeof next === "string") {
+		res.status(400).json({ ok: false, error: next });
+		return;
+	}
+	state.transcription = next;
+	dropUnwantedRecognizers();
+	pruneTranscript();
+	await saveConfig();
+	emitEvent("config", `Transcription ${next.enabled ? "on" : "off"}, lines deleted after ${next.retentionHours} h`);
+	res.json({ ok: true, transcription: next });
+});
+
 app.get("/api/transcript", (req, res) => {
+	pruneTranscript();
 	const channelId = typeof req.query.channel === "string" && req.query.channel ? req.query.channel : undefined;
 	const entries = transcriptLog.list(channelId);
 	const format = typeof req.query.format === "string" ? req.query.format : "";
@@ -1642,7 +1615,7 @@ app.post("/api/transcript/bookmark", (req, res) => {
 });
 
 app.delete("/api/transcript", (_req, res) => {
-	transcriptLog.clear();
+	pruneTranscript(Infinity);
 	emitEvent("system", "Transcript cleared");
 	res.json({ ok: true });
 });
@@ -1880,7 +1853,16 @@ app.post("/api/configs/new", async (req, res) => {
 app.post("/api/configs/load", async (req, res) => {
 	try {
 		const name = sanitizeConfigName(req.body?.name || "default");
-		state = await loadConfig(name);
+		const next = await loadConfig(name);
+		// Whoever is talking right now goes on, as far as the loaded show lets them.
+		for (const { id, talkChannelId, virtual } of Object.values(state.devices)) {
+			const device = next.devices[id];
+			if (!device || virtual || !talkChannelId) continue;
+			const rights = device.userId ? next.users[device.userId]?.permissions : undefined;
+			const allowed = talkChannelId === "all" ? (rights?.canAllCall ?? true) : talkChannelId in next.channels && (rights?.talkChannelIds.includes(talkChannelId) ?? true);
+			if (allowed) device.talkChannelId = talkChannelId;
+		}
+		state = next;
 		announcerChanged();
 		emitEvent("config", `Loaded config ${name}`);
 		res.json({ ok: true, state });
@@ -2294,6 +2276,7 @@ app.patch("/api/devices/:id", (req, res) => {
 	}
 	applyUserPermissions(device);
 	assignDeviceToUser(device.id, device.userId);
+	dropUnwantedRecognizers();
 	emitEvent("assign", `Device ${device.id} updated`);
 	res.json({ ok: true, state });
 });
@@ -2459,11 +2442,82 @@ wss.on("connection", (ws) => {
 		// A station that reconnected already lives on another socket: keep its media.
 		if (deviceId && ![...wsDeviceMap.values()].includes(deviceId)) {
 			void mediaEngine?.removePeer(deviceId);
+			presence.left(deviceId);
+			const device = state.devices[deviceId];
+			if (device) device.lastSeenAt = now();
+			releaseTalkOfLost(deviceId);
 		}
 		delete state.sessions[sessionId];
 		broadcastState();
 	});
 });
+
+/**
+ * A station that vanished while talking held its channel until someone pressed
+ * its key again: shown as talking, and announcements waited for it. A short
+ * dropout keeps the talk — the beltpack is back before this runs.
+ */
+const LOST_TALK_MS = 5000;
+
+function releaseTalkOfLost(deviceId: string): void {
+	setTimeout(() => {
+		const device = state.devices[deviceId];
+		if (!device?.talkChannelId || presence.online(deviceId, now())) return;
+		emitEvent("system", `${device.label} lost its connection while talking — talk ended`);
+		handleMessage({ type: "set_talk", payload: { id: deviceId, channelId: device.talkChannelId, active: false } });
+	}, LOST_TALK_MS).unref();
+}
+
+// A heartbeat that does not come is no message: look for it.
+setInterval(() => {
+	if (presence.stale(state.presence, state.devices, now())) broadcastState();
+}, 2000).unref();
+
+// The retention period of the transcript.
+setInterval(() => {
+	if (pruneTranscript()) broadcastState();
+}, 60_000).unref();
+
+function setMediaStatus(status: MediaStatus): void {
+	mediaStatus = status;
+	emit({ type: "media_status", payload: status });
+	emitEvent(
+		"system",
+		status.engine === "mediasoup"
+			? `Audio: Opus over WebRTC on port ${status.port} (UDP and TCP)`
+			: `No audio: ${status.reason}`,
+	);
+}
+
+/**
+ * Starts the media engine, again when its worker dies: there is no other audio
+ * path. The beltpacks set up their side anew when they see the status change.
+ */
+async function startAudio(again = false): Promise<void> {
+	const started = await startMediaEngine({
+		listenIps: ["127.0.0.1", ...getLanHosts()],
+		announcedAddress: process.env.MEDIA_ANNOUNCED_IP || undefined,
+		port: MEDIA_PORT,
+		talkOf: (peerId) => (peerId.startsWith(FEED_PEER_PREFIX) ? feedTalk(peerId) : activeTalk(state, peerId)),
+		mayProduceVideo: (peerId) => peerId.startsWith(FEED_PEER_PREFIX),
+		ingestPorts: { min: INGEST_MIN, max: INGEST_MAX },
+		notify: notifyMedia,
+		tap: { wanted: tapWanted, onRtp: handleTappedRtp, onEnd: handleTapEnd },
+		log: (text) => emitEvent("system", text),
+		onDied: () => {
+			mediaEngine = null;
+			setMediaStatus({ engine: "none", reason: "the media worker stopped, starting it again" });
+			setTimeout(() => void startAudio(true), 1000);
+		},
+	});
+	mediaEngine = started.engine;
+	setMediaStatus(started.status);
+	announcer?.prepare();
+	if (!again) return;
+	if (started.engine) talktomeCompat?.reconnectPanels();
+	// It ran before, so it can run again: the port may not be free yet.
+	else setTimeout(() => void startAudio(true), 5000);
+}
 
 function startMockEnvironment(): void {
 	handleMessage({
@@ -2634,29 +2688,10 @@ initializeState()
 					process.exit(code);
 				});
 			}
-			const started = await startMediaEngine({
-				listenIps: ["127.0.0.1", ...getLanHosts()],
-				announcedAddress: process.env.MEDIA_ANNOUNCED_IP || undefined,
-				port: MEDIA_PORT,
-				talkOf: (peerId) => (peerId.startsWith(FEED_PEER_PREFIX) ? feedTalk(peerId) : activeTalk(state, peerId)),
-				mayProduceVideo: (peerId) => peerId.startsWith(FEED_PEER_PREFIX),
-				ingestPorts: { min: INGEST_MIN, max: INGEST_MAX },
-				notify: notifyMedia,
-				tap: { wanted: tapWanted, onRtp: handleTappedRtp, onEnd: handleTapEnd },
-				log: (text) => emitEvent("system", text),
-			});
-			mediaEngine = started.engine;
-			mediaStatus = started.status;
-			announcer?.prepare();
+			await startAudio();
 		} else {
-			mediaStatus = { engine: "ws-pcm", reason: "switched off (INTERCOM_MEDIA=0)" };
+			setMediaStatus({ engine: "none", reason: "switched off (INTERCOM_MEDIA=0)" });
 		}
-		emitEvent(
-			"system",
-			mediaStatus.engine === "mediasoup"
-				? `Audio: Opus over WebRTC on port ${mediaStatus.port} (UDP and TCP)`
-				: `Audio: PCM over WebSocket — ${mediaStatus.reason}`,
-		);
 		// SPA-Fallback: eine GET-Anfrage, die weder API noch WS noch eine
 		// vorhandene statische Datei ist, bekommt index.html. Muss NACH allen
 		// /api-Routen registriert werden, sonst verschluckt sie diese — deshalb

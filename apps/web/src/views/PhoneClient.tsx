@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DIRECT_TALK_PREFIX, type CoreState, type MediaStatus } from "@broadcast/shared";
+import { DIRECT_TALK_PREFIX, isTranscribed, type CoreState, type MediaStatus } from "@broadcast/shared";
+import { Mic, Settings } from "lucide-react";
 import { useLang, type Strings } from "../i18n";
+import { DarstellungSegment } from "./DarstellungSegment";
 import { PttSlider } from "./PttSlider";
-import { useAudioPlayback } from "../hooks/useAudioPlayback";
 import { useWebRtcAudio } from "../hooks/useWebRtcAudio";
-import type { AudioChunkPayload, MediaMessage } from "../hooks/useIntercomStore";
-import { downsampleToInt16, int16ToBase64, mikrofonPegel } from "../lib/audio";
-
-const TRANSCRIPTION_SAMPLE_RATE = 16000;
+import type { MediaMessage } from "../hooks/useIntercomStore";
+import { mikrofonPegel } from "../lib/audio";
 
 function describeMicError(error: unknown, t: Strings): string {
   if (error && typeof error === "object" && "name" in error) {
@@ -36,10 +35,9 @@ interface Props {
   connection: number;
   mediaStatus: MediaStatus | null;
   setMediaHandler: (fn: ((m: MediaMessage) => void) | null) => void;
-  setAudioChunkHandler: (fn: ((p: AudioChunkPayload) => void) | null) => void;
 }
 
-export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, connection, mediaStatus, setMediaHandler }: Props) {
+export function PhoneClient({ state, sendWs, connected, connection, mediaStatus, setMediaHandler }: Props) {
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
   const forcedClientId = searchParams.get("deviceId")?.trim() || "";
@@ -83,7 +81,6 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
   const [permissionState, setPermissionState] = useState("prompt");
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
   const muteRef = useRef<GainNode | null>(null);
   const animRef = useRef<number>(0);
   const activeChannelRef = useRef(activeChannel);
@@ -122,7 +119,6 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
   const outputSelectionSupported = typeof HTMLMediaElement !== "undefined"
     && "setSinkId" in HTMLMediaElement.prototype;
 
-  useAudioPlayback(setAudioChunkHandler, listenChannels);
   // Revoked by the admin: do not register; once restored, the key changes
   // and the beltpack registers again by itself.
   const revoked = Boolean(state.revokedDeviceIds?.includes(clientId.current));
@@ -155,9 +151,13 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
   useEffect(() => {
     if (videoRef.current) videoRef.current.srcObject = rtc.videoStream;
   }, [rtc.videoStream]);
-  // Over WebRTC the core hears the talk itself; no PCM goes up the WebSocket.
-  const rtcSendingRef = useRef(false);
-  rtcSendingRef.current = rtc.sending;
+  // There is no second audio path: say it when this one is not there.
+  const noAudio =
+    mediaStatus?.engine === "none"
+      ? t.noAudioCore.replace("{reason}", mediaStatus.reason)
+      : mediaStatus && rtc.pathError
+        ? t.noAudioPath.replace("{port}", String(mediaStatus.port)).replace("{reason}", rtc.pathError)
+        : "";
 
   useEffect(() => {
     if (!forcedClientId) {
@@ -202,12 +202,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
   useEffect(() => {
     activeChannelRef.current = activeChannel;
     console.log(`[PhoneClient] Active channel changed to: ${activeChannel || "(none)"}. Device ID: ${clientId.current}`);
-    if (!activeChannel) {
-      sendWs({ type: "set_transcription_channels", payload: { id: clientId.current, channelIds: [] } });
-      return;
-    }
-    sendWs({ type: "set_transcription_channels", payload: { id: clientId.current, channelIds: [activeChannel] } });
-  }, [activeChannel, sendWs]);
+  }, [activeChannel]);
 
   useEffect(() => {
     let mounted = true;
@@ -351,58 +346,16 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
       analyser.smoothingTimeConstant = 0;
       const mute = ctx.createGain();
       mute.gain.value = 0;
-      const processor = ctx.createScriptProcessor(4096, 1, 1);
 
-      // Analyser gets its own pull path to destination so it works independently of the processor.
+      // The level meter only runs when the graph ends in the destination.
       source.connect(analyser);
       analyser.connect(mute);
       mute.connect(ctx.destination);
 
-      // Processor connects directly to source for transcription audio.
-      source.connect(processor);
-      processor.connect(ctx.destination);
-
       analyserRef.current = analyser;
       muteRef.current = mute;
-      processorRef.current = processor;
-
-      processor.onaudioprocess = (event) => {
-        if (rtcSendingRef.current) return;
-        const channelId = activeChannelRef.current;
-        if (!channelId) {
-          console.warn("[PhoneClient.processor] No active channel set – audio dropped. Did you click a channel?");
-          return;
-        }
-
-        const raw = event.inputBuffer.getChannelData(0);
-        const pcm = downsampleToInt16(raw, ctx.sampleRate, TRANSCRIPTION_SAMPLE_RATE);
-        if (pcm.length === 0) {
-          console.warn("[PhoneClient.processor] Empty PCM buffer – audio dropped");
-          return;
-        }
-
-        const payload = {
-          id: clientId.current,
-          channelId,
-          sampleRate: TRANSCRIPTION_SAMPLE_RATE,
-          audio: int16ToBase64(pcm),
-        };
-
-        try {
-          sendWs({
-            type: "transcribe_audio",
-            payload,
-          });
-          console.debug(`[PhoneClient.processor] Sent audio: ${pcm.length} samples (~${Math.round((payload.audio.length / 1024))} KB base64) to channel ${channelId}`);
-        } catch (err) {
-          console.error(`[PhoneClient.processor] Failed to send transcribe_audio:`, err);
-          setMicError(t.micSendFailed.replace("{reason}", err instanceof Error ? err.message : t.micUnknown));
-        }
-      };
 
       const tick = () => {
-        // Zeitbereichs-RMS, jetzt aus `lib/audio.ts` — dieselbe Rechnung wie
-        // im Softclient, damit derselbe Balken auch dasselbe bedeutet.
         const data = new Uint8Array(analyser.fftSize);
         analyser.getByteTimeDomainData(data);
         setMicLevel(mikrofonPegel(data));
@@ -426,10 +379,8 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
   function releaseAudio() {
     cancelAnimationFrame(animRef.current);
     animRef.current = 0;
-    processorRef.current?.disconnect();
     muteRef.current?.disconnect();
     analyserRef.current?.disconnect();
-    processorRef.current = null;
     muteRef.current = null;
     analyserRef.current = null;
     audioCtxRef.current?.close();
@@ -478,6 +429,24 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
       sendWs({ type: "set_listen", payload: { id: clientId.current, channelIds: Array.from(next) } });
       return next;
     });
+  }
+
+  // Transcription: off until the admin allows it, then each person's own
+  // choice per channel. Whoever is written down reads it here.
+  const myTranscribed = myDevice?.transcriptionChannelIds ?? [];
+  const iAmTranscribed = (channelId: string) => Boolean(myDevice && isTranscribed(state, myDevice, channelId));
+  const mayTranscribe = (channelId: string) =>
+    Boolean(state.transcription?.enabled) && (!myUser || myUser.permissions.transcriptionChannelIds.includes(channelId));
+  const transcribedOthers = (channelId: string) =>
+    Object.values(state.devices).filter(
+      (device) => device.id !== clientId.current && state.presence?.[device.id]?.online && isTranscribed(state, device, channelId),
+    );
+
+  function toggleTranscription(channelId: string) {
+    const channelIds = myTranscribed.includes(channelId)
+      ? myTranscribed.filter((id) => id !== channelId)
+      : [...myTranscribed, channelId];
+    sendWs({ type: "set_transcription_channels", payload: { id: clientId.current, channelIds } });
   }
 
   const activeSpeakersByChannel = new Map<string, string[]>();
@@ -565,11 +534,12 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
       <header className="phoneHeader">
         <h1>{clientLabel}</h1>
         <div className="phoneHeaderRight">
+          <DarstellungSegment klein />
           <button className="phoneSettingsBtn" onClick={() => {
             setSetupName(resolvedLabel);
             setSetupUserId(resolvedUserId);
             setSetupDone(false);
-          }} title={t.settings}>⚙</button>
+          }} title={t.settings} aria-label={t.settings}><Settings size={18} strokeWidth={1.75} aria-hidden="true" /></button>
           {rtc.videoAvailable && (
             <button className="phoneSettingsBtn phoneVideoBtn" onClick={() => setShowVideo((on) => !on)}>
               {showVideo ? t.feedVideoHide : t.feedVideoShow}
@@ -577,7 +547,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
           )}
           <span
             className={`phoneConn ${connected ? "on" : "off"}`}
-            title={mediaStatus ? (rtc.receiving ? t.audioPathWebrtc : t.audioPathPcm) : undefined}
+            title={rtc.receiving ? t.audioPathWebrtc : undefined}
           >{connected ? t.online : t.offline}</span>
         </div>
       </header>
@@ -598,6 +568,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
           const selected = activeChannel === ch.id;
           const speakers = activeSpeakersByChannel.get(ch.id) || [];
           const listening = listenChannels.has(ch.id);
+          const writtenDown = transcribedOthers(ch.id);
           return (
             <div
               key={ch.id}
@@ -616,6 +587,15 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
                 <input type="checkbox" checked={listening} onChange={() => toggleListen(ch.id)} />
                 {t.listen}
               </label>
+              {mayTranscribe(ch.id) && (
+                <label className="phoneListenToggle" onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" checked={iAmTranscribed(ch.id)} onChange={() => toggleTranscription(ch.id)} />
+                  {t.transcribeMe}
+                </label>
+              )}
+              {writtenDown.length > 0 && (
+                <small>{t.transcribedOthers.replace("{names}", writtenDown.map((device) => device.label).join(", "))}</small>
+              )}
             </div>
           );
         })}
@@ -638,7 +618,16 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
             )}
           </div>
         )}
+        {noAudio && <div className="phoneBanner statusWarn" role="alert">{noAudio}</div>}
         {micError && <div className="phoneBanner statusWarn">{micError}</div>}
+
+        {activeChannel && iAmTranscribed(activeChannel) && (
+          <div className="phoneBanner statusWarn" role="status">
+            {t.transcribedNotice
+              .replace("{channel}", state.channels[activeChannel]?.name ?? activeChannel)
+              .replace("{hours}", String(state.transcription?.retentionHours))}
+          </div>
+        )}
 
         <div className="phoneMicRow">
           {!stream ? (
@@ -648,7 +637,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
           ) : (
             <>
               <div className="micMeter">
-                <span>🎤</span>
+                <Mic size={16} strokeWidth={1.75} aria-hidden="true" />
                 <div className="meterTrack">
                   <div className="meterFill" style={{ width: `${micLevel}%` }} />
                 </div>

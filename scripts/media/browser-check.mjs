@@ -175,6 +175,21 @@ try {
 	const b = await openBeltpack("web-rtccheck-b");
 	await until("both beltpacks to receive over WebRTC", async () => (await station(a.deviceId))?.receiving && (await station(b.deviceId))?.receiving);
 	check("both beltpacks have a receive transport", true);
+	// Nobody is written down without having chosen it and without seeing it.
+	const chosen = async () => (await api("GET", "/api/state")).devices[a.deviceId].transcriptionChannelIds;
+	const pageText = (page) => page.evaluate("document.body.innerText");
+	const offered = (page) => page.evaluate(`document.querySelectorAll(".phoneChannelCard.selected .phoneListenToggle").length`);
+	check("a beltpack does not switch transcription on by itself", (await chosen()).length === 0, JSON.stringify(await chosen()));
+	check("…and does not offer it before the admin allows it", (await offered(a)) === 1);
+	await api("PATCH", "/api/transcription/settings", { enabled: true });
+	await until("the choice on the beltpack", async () => (await offered(a)) === 2);
+	check("once allowed it is offered, still off", (await chosen()).length === 0);
+	await a.evaluate(`document.querySelectorAll(".phoneChannelCard.selected .phoneListenToggle input")[1].click()`);
+	await until("the notice on both beltpacks", async () => /written down|mitgeschrieben/.test(await pageText(a)) && (await pageText(b)).includes(`: ${a.deviceId}`));
+	check("chosen: the speaker and the others on the channel see it", (await chosen()).length === 1);
+	await api("PATCH", "/api/transcription/settings", { enabled: false });
+	await until("the notice to go", async () => !/written down|mitgeschrieben/.test(await pageText(a)));
+	check("switched off by the admin, the notice goes", true);
 	check("the page says which audio path it is on", /WebRTC/.test(await a.evaluate(`document.querySelector(".phoneConn")?.title || ""`)));
 
 	// Microphone on at A (Chrome's fake device beeps).
@@ -195,19 +210,13 @@ try {
 	await new Promise((resolve) => ws.on("open", resolve));
 	ws.send(JSON.stringify({ type: "set_listen", payload: { id: b.deviceId, channelIds: [channelId] } }));
 
-	// A third station without WebRTC: the core decodes A's Opus for it.
-	const pcmChunk = new Promise((resolve) => {
-		ws.on("message", (raw) => {
-			const message = JSON.parse(raw.toString());
-			if (message.type === "audio_chunk" && message.payload.fromDeviceId === a.deviceId) resolve(message.payload);
-		});
-	});
-	ws.send(JSON.stringify({ type: "register_device", payload: { id: "web-rtccheck-c", label: "PCM only", transport: "wifi", channelIds: [channelId] } }));
-	ws.send(JSON.stringify({ type: "set_listen", payload: { id: "web-rtccheck-c", channelIds: [channelId] } }));
-	const chunk = await Promise.race([pcmChunk, sleep(8000).then(() => null)]);
-	const pcm = chunk ? Buffer.from(chunk.audio, "base64") : Buffer.alloc(0);
-	check("a station without WebRTC gets the talk as 16 kHz PCM", chunk?.sampleRate === 16000 && pcm.length === 640, JSON.stringify({ rate: chunk?.sampleRate, bytes: pcm.length }));
-	check("A is listened in on only as long as needed", (await station(a.deviceId)).tapped === true);
+	check("the core does not listen in on A unless A is transcribed", (await station(a.deviceId)).tapped === false);
+	ws.send(JSON.stringify({ type: "set_transcription_channels", payload: { id: a.deviceId, channelIds: [channelId] } }));
+	await api("PATCH", "/api/transcription/settings", { enabled: true });
+	await until("the core to listen in", async () => (await station(a.deviceId))?.tapped === true);
+	await api("PATCH", "/api/transcription/settings", { enabled: false });
+	await until("the core to stop listening in", async () => (await station(a.deviceId))?.tapped === false);
+	check("…only while transcription is on, also in the middle of a talk", true);
 
 	await until("B to consume A", async () => (await station(b.deviceId))?.consuming.length === 1);
 	const heard = await until("audio at B", async () => {

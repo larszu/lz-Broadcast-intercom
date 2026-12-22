@@ -5,7 +5,7 @@
 | talktome (thepoison606/talktome) | Apache-2.0 | `vendor/talktome/`, abgeleitete Teile in `apps/`, `packages/` | `vendor/talktome/LICENSE`, `NOTICE`, `UPSTREAM.md` |
 | mediasoup / mediasoup-client | ISC | npm-Abhängigkeit | – |
 | socket.io | MIT | npm-Abhängigkeit | Protokoll der Panels |
-| opusscript (libopus) | MIT / BSD-3-Clause | npm-Abhängigkeit | Opus-Dekoder für Mitschrift und PCM-Rückfall, Opus-Encoder für Ansagen |
+| opusscript (libopus) | MIT / BSD-3-Clause | npm-Abhängigkeit | Opus-Dekoder für Mitschrift, Opus-Encoder für Ansagen |
 | bonjour-service | MIT | npm-Abhängigkeit | mDNS-Ankündigung |
 
 Jede ausgelieferte Fassung trägt die Lizenztexte mit: `scripts/build-licenses.mjs` erzeugt bei jedem Build `open-source-licenses.txt` aus den tatsächlich installierten Paketen (Setup → Settings & Logs → Open-source licences, auch in der Desktop-App). Electron, Chromium und Node.js liegen mit ihren Hinweisen neben der Anwendung.

@@ -8,6 +8,12 @@
 // Herausgeber", bis ein CA-Zertifikat via CSC_LINK hinterlegt ist).
 const year = new Date().getFullYear();
 
+// Ohne Leerzeichen: GitHub macht aus einem Leerzeichen im Dateinamen einen
+// Punkt, das Manifest einen Bindestrich — bis v0.3.0 zeigten latest.yml und
+// latest-mac.yml deshalb auf Dateien, die es nicht gab (404). Der Name ist
+// zugleich die Angabe, an der die App ihr Paket erkennt (src/updates.ts).
+const file = "LZ-Broadcast-Intercom-${version}";
+
 module.exports = {
 	appId: "net.broadcastintercom.app",
 	productName: "LZ Broadcast Intercom",
@@ -15,12 +21,13 @@ module.exports = {
 	// Auto-Update-Quelle. electron-builder bettet daraus die app-update.yml ins
 	// Paket ein; die release.yml haengt latest*.yml + Blockmaps ans Release, der
 	// eingebaute Updater findet sie dort.
-	publish: [{ provider: "github", owner: "larszu", repo: "Broadcast-intercom", releaseType: "release" }],
+	publish: [{ provider: "github", owner: "larszu", repo: "lz-Broadcast-intercom", releaseType: "release" }],
 	// Nur der Main-Prozess kommt ins asar. Der Kern (server.cjs) und das Web-UI
 	// liegen als extraResources daneben (siehe unten) — der Kern, weil ein
 	// Kindprozess nicht aus dem asar geforkt werden kann; das UI, weil es der
 	// Kern von der Platte ausliefert.
-	files: ["dist/main.cjs", "dist/preload.cjs", "package.json"],
+	// electron-updater ist in main.cjs gebuendelt; node_modules braucht es nicht.
+	files: ["dist/main.cjs", "dist/preload.cjs", "package.json", "!node_modules/**"],
 	extraResources: [
 		{ from: "dist/server.cjs", to: "server.cjs" },
 		{ from: "../web/dist", to: "web" },
@@ -48,7 +55,7 @@ module.exports = {
 			{ target: "dmg", arch: "universal" },
 			{ target: "zip", arch: "universal" },
 		],
-		artifactName: "${productName}-${version}-${arch}.${ext}",
+		artifactName: file + "-${arch}.${ext}",
 		icon: "build/icon.icns",
 		// The media workers are single-architecture binaries that are the same
 		// files in both halves of the universal build; say so, or the merge
@@ -67,7 +74,7 @@ module.exports = {
 			{ target: "nsis", arch: "x64" },
 			{ target: "portable", arch: "x64" },
 		],
-		artifactName: "${productName}-${version}-${arch}.${ext}",
+		artifactName: file + "-${arch}.${ext}",
 		icon: "build/icon.ico",
 	},
 	nsis: {
@@ -79,6 +86,6 @@ module.exports = {
 		createStartMenuShortcut: true,
 	},
 	portable: {
-		artifactName: "${productName}-${version}-portable.${ext}",
+		artifactName: file + "-portable.${ext}",
 	},
 };

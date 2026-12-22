@@ -3,9 +3,8 @@
 //
 // The voice is a station like any other — a device in the state with its own
 // talk rights, seen by monitor and beltpacks, routed by `talkRecipients` and
-// the matrix. Only its sound comes from a WAV file instead of a microphone:
-//   * Opus over WebRTC through the media engine (`openVoice`), and
-//   * PCM over the WebSocket for listeners that cannot receive that.
+// the matrix. Only its sound comes from a WAV file instead of a microphone; it
+// goes out as Opus through the media engine (`openVoice`).
 //
 // One voice says one thing at a time; the rest waits. People come first: while
 // someone talks on the channel a `normal` announcement waits briefly and is
@@ -38,9 +37,6 @@ export const ANNOUNCE_MAX_WAITING = 5;
 export const ANNOUNCE_MAX_WAITING_MS = 15_000;
 /** Longest wait for listeners to open their side before the first word. */
 const LISTENERS_WAIT_MS = 250;
-/** PCM goes out in 60 ms pieces, 100 ms ahead: the browser plays them back to back. */
-const PCM_FRAMES = 3;
-const PCM_LEAD_FRAMES = 5;
 const NAME_MAX = 40;
 
 export class AnnounceError extends Error {
@@ -228,8 +224,6 @@ export interface AnnounceHost {
 	present(deviceId: string): boolean;
 	/** Opens or closes the voice's talk and tells everyone. */
 	talk(talkChannelId: string | undefined): void;
-	/** PCM to the listeners that have no other path; all of them if `opus` is false. */
-	sendPcm(talkChannelId: string, sampleRate: number, pcm: Buffer, opus: boolean): void;
 	/** The announced sentence, for the transcript. */
 	line(talkChannelId: string, text: string): void;
 	event(text: string): void;
@@ -243,11 +237,23 @@ interface Announcement {
 	text: string;
 	/** Since when a person keeps it waiting. */
 	heldSince?: number;
+	/** After this moment its first word would come too late. */
+	latestStart: number;
 	stopped: boolean;
 }
 
+/** What became of an announcement. `202` only says that it was taken. */
+export interface AnnounceStatus {
+	state: "waiting" | "running" | "done" | "dropped" | "stopped";
+	/** Why it was dropped or stopped. */
+	reason?: string;
+}
+/** Announcements whose end can still be asked for. */
+const REMEMBERED = 100;
+
 export class Announcer {
 	private readonly waiting: Announcement[] = [];
+	private readonly ended = new Map<string, AnnounceStatus>();
 	private current: Announcement | null = null;
 	private choosing = false;
 	private timer?: ReturnType<typeof setTimeout>;
@@ -256,22 +262,38 @@ export class Announcer {
 
 	constructor(private readonly host: AnnounceHost) {}
 
-	/** Throws when nothing more may wait. */
+	/** Throws when nobody could hear it, or nothing more may wait. */
 	checkRoom(durationMs = 0): void {
+		if (!this.host.engine() || !opusAvailable()) throw new AnnounceError(503, "The core has no audio right now");
 		const queued = this.waiting.reduce((sum, item) => sum + item.speech.durationMs, 0);
 		if (this.waiting.length >= ANNOUNCE_MAX_WAITING || (queued > 0 && queued + durationMs > ANNOUNCE_MAX_WAITING_MS)) {
 			throw new AnnounceError(429, "Too many announcements are waiting");
 		}
 	}
 
-	add(talkChannelId: string, priority: AnnouncePriority, speech: Speech, text = ""): string {
+	/** `maxWaitMs`: said within this time or not at all. */
+	add(talkChannelId: string, priority: AnnouncePriority, speech: Speech, text = "", maxWaitMs = Infinity): string {
 		const refused = refusal(this.host.state(), talkChannelId);
 		if (refused) throw refused;
 		this.checkRoom(speech.durationMs);
-		const item: Announcement = { id: randomUUID(), talkChannelId, priority, speech, text, stopped: false };
+		const item: Announcement = { id: randomUUID(), talkChannelId, priority, speech, text, latestStart: Date.now() + maxWaitMs, stopped: false };
 		this.waiting.push(item);
 		this.next();
 		return item.id;
+	}
+
+	status(id: string): AnnounceStatus | null {
+		if (this.current?.id === id) return { state: "running" };
+		if (this.waiting.some((item) => item.id === id)) return { state: "waiting" };
+		return this.ended.get(id) ?? null;
+	}
+
+	private remember(id: string, status: AnnounceStatus): void {
+		this.ended.set(id, status);
+		for (const old of this.ended.keys()) {
+			if (this.ended.size <= REMEMBERED) break;
+			this.ended.delete(old);
+		}
 	}
 
 	cancel(id: string): boolean {
@@ -331,6 +353,7 @@ export class Announcer {
 		const index = this.waiting.indexOf(item);
 		if (index < 0) return;
 		this.waiting.splice(index, 1);
+		this.remember(item.id, { state: "dropped", reason });
 		this.host.event(`Announcement to ${this.nameOf(item)} dropped: ${reason}`);
 	}
 
@@ -351,11 +374,13 @@ export class Announcer {
 				const refused = refusal(this.host.state(), item.talkChannelId);
 				if (refused) {
 					this.drop(item, "no longer allowed");
+				} else if (now > item.latestStart) {
+					this.drop(item, "too late");
 				} else if (item.priority === "normal" && this.personTalks(item.talkChannelId)) {
 					item.heldSince ??= now;
 					const left = item.heldSince + ANNOUNCE_HOLD_MS - now;
 					if (left <= 0) this.drop(item, "someone is talking");
-					else recheckMs = Math.min(recheckMs, left);
+					else recheckMs = Math.min(recheckMs, left, item.latestStart - now + 1);
 				} else if (!chosen || (item.priority === "high" && chosen.priority === "normal")) {
 					chosen = item;
 				}
@@ -381,6 +406,7 @@ export class Announcer {
 		if (this.current !== item) return;
 		item.stopped = true;
 		this.current = null;
+		this.remember(item.id, reason ? { state: "stopped", reason } : { state: "done" });
 		this.host.talk(undefined);
 		if (reason) this.host.event(`Announcement to ${this.nameOf(item)} stopped: ${reason}`);
 		this.next();
@@ -393,29 +419,22 @@ export class Announcer {
 		if (item.text) this.host.line(item.talkChannelId, item.text);
 
 		const voice = await this.openVoice();
-		const encoder = voice ? new OpusSpeechEncoder(sampleRate) : null;
+		const engine = this.host.engine();
+		if (!voice || !engine) return this.finish(item, "the core has no audio");
+		const encoder = new OpusSpeechEncoder(sampleRate);
 		try {
-			const engine = this.host.engine();
-			if (voice && engine) {
-				await engine.sync();
-				const until = performance.now() + LISTENERS_WAIT_MS;
-				while (!item.stopped && !engine.allListening(ANNOUNCER_DEVICE_ID) && performance.now() < until) await sleep(5);
-			}
+			await engine.sync();
+			const until = performance.now() + LISTENERS_WAIT_MS;
+			while (!item.stopped && !engine.allListening(ANNOUNCER_DEVICE_ID) && performance.now() < until) await sleep(5);
 
 			const frameBytes = ((sampleRate * OPUS_FRAME_MS) / 1000) * 2;
 			const frames = Math.ceil(pcm.length / frameBytes);
 			const start = performance.now();
 			this.resumeRtpClock(start);
 			let sent = 0;
-			let sentPcm = 0;
 			while (!item.stopped && sent < frames) {
 				const due = Math.floor((performance.now() - start) / OPUS_FRAME_MS) + 1;
-				for (; sentPcm < frames && sentPcm < due + PCM_LEAD_FRAMES; sentPcm += PCM_FRAMES) {
-					const piece = pcm.subarray(sentPcm * frameBytes, (sentPcm + PCM_FRAMES) * frameBytes);
-					this.host.sendPcm(item.talkChannelId, sampleRate, piece, voice !== null);
-				}
 				for (; sent < frames && sent < due; sent += 1) {
-					if (!voice || !encoder) continue;
 					let frame = pcm.subarray(sent * frameBytes, (sent + 1) * frameBytes);
 					if (frame.length < frameBytes) frame = Buffer.concat([frame, Buffer.alloc(frameBytes - frame.length)]);
 					voice.send(this.packet(voice, encoder.encode(frame), sent === 0));
@@ -423,7 +442,7 @@ export class Announcer {
 				await sleep(Math.max(1, start + sent * OPUS_FRAME_MS - performance.now()));
 			}
 		} finally {
-			encoder?.close();
+			encoder.close();
 		}
 		this.finish(item);
 	}
@@ -476,16 +495,19 @@ export function attachAnnounce(app: Express, announcer: Announcer, state: () => 
 		// Target and rights first: a file nobody may play is not even read.
 		(req: Request, res: Response, next: NextFunction) =>
 			answer(res, () => {
-				const { priority = "normal", text = "" } = req.query;
+				const { priority = "normal", text = "", maxWaitMs } = req.query;
 				if (priority !== "normal" && priority !== "high") throw new AnnounceError(400, "priority must be normal or high");
 				if (typeof text !== "string" || text.length > ANNOUNCE_MAX_TEXT) {
 					throw new AnnounceError(400, `text may have ${ANNOUNCE_MAX_TEXT} characters at most`);
+				}
+				if (maxWaitMs !== undefined && (typeof maxWaitMs !== "string" || !/^\d{1,6}$/.test(maxWaitMs))) {
+					throw new AnnounceError(400, "maxWaitMs must be a whole number of milliseconds");
 				}
 				const target = resolveTarget(state(), req.query);
 				const refused = refusal(state(), target);
 				if (refused) throw refused;
 				announcer.checkRoom();
-				res.locals.announce = { target, priority, text: plainText(text) };
+				res.locals.announce = { target, priority, text: plainText(text), maxWaitMs: maxWaitMs === undefined ? undefined : Number(maxWaitMs) };
 				next();
 			}),
 		(req: Request, res: Response, next: NextFunction) => {
@@ -499,11 +521,17 @@ export function attachAnnounce(app: Express, announcer: Announcer, state: () => 
 		(req: Request, res: Response) =>
 			answer(res, () => {
 				if (!Buffer.isBuffer(req.body)) throw new AnnounceError(400, "Send the sound as the body, Content-Type: audio/wav");
-				const { target, priority, text } = res.locals.announce;
+				const { target, priority, text, maxWaitMs } = res.locals.announce;
 				const speech = parseWav(req.body);
-				res.status(202).json({ id: announcer.add(target, priority, speech, text), durationMs: speech.durationMs });
+				const id = announcer.add(target, priority, speech, text, maxWaitMs);
+				res.status(202).json({ id, durationMs: speech.durationMs, state: announcer.status(id)?.state });
 			}),
 	);
+
+	app.get("/api/announce/:id", (req, res) => {
+		const status = announcer.status(req.params.id);
+		res.status(status ? 200 : 404).json(status ?? { ok: false, error: "No such announcement" });
+	});
 
 	app.delete("/api/announce/:id", (req, res) => {
 		const found = announcer.cancel(req.params.id);
