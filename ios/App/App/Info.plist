@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CAPACITOR_DEBUG</key>
+	<string>$(CAPACITOR_DEBUG)</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+        <string>LZ Intercom Beltpack</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+    <false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+      <key>UIWindowSceneSessionRoleApplication</key>
+      <array>
+        <dict>
+            <key>UISceneConfigurationName</key>
+            <string>Default Configuration</string>
+            <key>UISceneDelegateClassName</key>
+            <string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+            <key>UISceneStoryboardFile</key>
+            <string>Main</string>
+        </dict>
+      </array>
+    </dict>
+	</dict>
+	<key>UILaunchStoryboardName</key>
+	<string>LaunchScreen</string>
+	<key>UIMainStoryboardFile</key>
+	<string>Main</string>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>armv7</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<true/>
+	<!-- WARUM DIESE EINTRAEGE DA SIND: ohne sie ist die App am Gurt nutzlos.
+	     Apple verlangt fuer jede dieser Faehigkeiten einen Satz, der dem
+	     Traeger im Systemdialog gezeigt wird; fehlt er, stuerzt die App beim
+	     ersten Zugriff ab statt zu fragen. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Das Beltpack braucht das Mikrofon, um auf die Intercom-Kanaele zu sprechen.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Das Beltpack verbindet sich mit dem Intercom-Kern im selben Netz (Produktions-WLAN oder LAN). Es sendet nichts ins Internet.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<!-- Derselbe Name wie SERVICE_TYPE in apps/server/src/discovery.ts.
+		     Die Suche selbst ist noch nicht gebaut (Issue #85). -->
+		<string>_lzintercom._tcp</string>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Der Kern traegt ein selbst ausgestelltes Zertifikat. Im Browser
+		     muss man dessen Warnung wegklicken, bevor das Mikrofon freigeht.
+		     Die App ist selbst ein sicherer Kontext, also darf sie den Kern
+		     ueber einfaches http erreichen — aber nur im lokalen Netz.
+		     NSAllowsLocalNetworking erlaubt genau das und nichts darueber
+		     hinaus: eine Klartextverbindung ins offene Internet bleibt aus. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<!-- Ein Beltpack schweigt nicht, weil jemand den Bildschirm
+		     ausgeschaltet hat. Ohne diesen Eintrag friert iOS die WebView
+		     ein, sobald die App in den Hintergrund geht — mitten in der
+		     Sendung waere der Traeger dann still und taub. -->
+		<string>audio</string>
+	</array>
+</dict>
+</plist>

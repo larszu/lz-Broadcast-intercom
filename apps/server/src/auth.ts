@@ -166,7 +166,7 @@ const CONTROL_ACCESS: Array<[string, RegExp]> = [
 	["POST", /^\/api\/configs\/load$/],
 	["POST", /^\/api\/announce$/],
 	["DELETE", /^\/api\/announce\/[^/]+$/],
-	["GET", /^\/api\/announce\/targets$/],
+	["GET", /^\/api\/announce\/[^/]+$/],
 ];
 /** Reads that show more than the running state. */
 const ADMIN_READS = [/^\/api\/fs\//, /^\/api\/access-keys$/, /^\/api\/transcript(\/|$)/, /^\/api\/announce\//];
@@ -179,7 +179,14 @@ function controlKeyOf(req: Request): string | undefined {
 	return typeof key === "string" ? key : undefined;
 }
 
-const listed = (list: Array<[string, RegExp]>, req: Request) => list.some(([method, pattern]) => method === req.method && pattern.test(req.path));
+/**
+ * The path as the routes understand it: Express finds `/API/users` and
+ * `/api/users/` just as well. A guard that compares letter by letter lets
+ * exactly those spellings through.
+ */
+const routePath = (req: Request) => req.path.toLowerCase().replace(/\/+$/, "");
+
+const listed = (list: Array<[string, RegExp]>, req: Request) => list.some(([method, pattern]) => method === req.method && pattern.test(routePath(req)));
 
 export function attachAdmin(app: Express, store: AdminStore, event: (text: string) => void) {
 	const limiter = createFailureLimiter();
@@ -192,9 +199,9 @@ export function attachAdmin(app: Express, store: AdminStore, event: (text: strin
 
 	// The guard. Registered before every route.
 	app.use((req: Request, res: Response, next: NextFunction) => {
-		if (!req.path.startsWith("/api/")) return next();
+		if (!routePath(req).startsWith("/api/")) return next();
 		const write = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
-		const needsAdmin = write ? !listed(OPEN_WRITES, req) : ADMIN_READS.some((pattern) => pattern.test(req.path));
+		const needsAdmin = write ? !listed(OPEN_WRITES, req) : ADMIN_READS.some((pattern) => pattern.test(routePath(req)));
 		if (!needsAdmin || isAdmin(req)) return next();
 		if (listed(CONTROL_ACCESS, req) && store.checkControlKey(controlKeyOf(req))) return next();
 		res.status(401).json({

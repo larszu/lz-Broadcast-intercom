@@ -144,6 +144,21 @@ async function run() {
 	check("control missing action → 400", (await api("POST", "/api/control/action", {})).status === 400);
 	check("control unknown device → 404", (await api("POST", "/api/control/action", { action: "ptt_start", deviceId: "nope" })).status === 404);
 
+	// ── A show saved while somebody talks ──
+	const ptt = (action) => api("POST", "/api/control/action", { action, deviceId: "bp-smoke-1", slotIndex: 0 });
+	const talking = async () => (await api("GET", "/api/state")).json?.devices?.["bp-smoke-1"]?.talkChannelId;
+	const before = (await api("GET", "/api/state")).json?.activeConfig?.name;
+	await ptt("ptt_start");
+	const talkedOn = await talking();
+	await api("POST", "/api/configs/save", { name: "smoke-talk" });
+	await api("POST", "/api/configs/load", { name: "smoke-talk" });
+	check("loading a show does not cut off who is talking", Boolean(talkedOn) && (await talking()) === talkedOn);
+	await ptt("ptt_stop");
+	await api("POST", "/api/configs/load", { name: "smoke-talk" });
+	check("loading a show opens no talk that was open when it was saved", !(await talking()));
+	await api("POST", "/api/configs/save", { name: before });
+	check("the show for this check is gone again", (await api("DELETE", "/api/configs/smoke-talk")).status === 200);
+
 	// ── Misc endpoints ──
 	check("GET /api/network/hosts → 200", (await api("GET", "/api/network/hosts")).status === 200);
 	check("GET /api/transcription/status → 200", (await api("GET", "/api/transcription/status")).status === 200);
@@ -415,6 +430,7 @@ async function run() {
 	check("changing something without the admin → 401", (await anon("POST", "/api/users", { id: "user-anon", name: "Anon" })).status === 401);
 	check("nothing was created", !(await api("GET", "/api/state")).json?.users?.["user-anon"]);
 	check("server file browser without the admin → 401", (await anon("GET", "/api/fs/list")).status === 401);
+	check("another spelling of the path is no way in → 401", (await anon("GET", "/API/fs/list")).status === 401 && (await anon("GET", "/api/transcript/")).status === 401 && (await anon("POST", "/API/admin/control-key")).status === 401);
 	check("transcript without the admin → 401", (await anon("GET", "/api/transcript?format=txt")).status === 401);
 	check("live transcript without the admin → 401", (await anon("GET", "/api/transcript/live")).status === 401);
 	check("key list without the admin → 401", (await anon("GET", "/api/access-keys")).status === 401);

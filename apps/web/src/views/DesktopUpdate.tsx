@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { CoreState, DesktopUpdateState } from "@broadcast/shared";
 import { useLang, type Strings } from "../i18n";
 import { showUpdate, updateBridge, useUpdate, useUpdateOpen } from "../lib/desktopUpdate";
+import { kernUrl } from "../lib/kern";
 
 /** Quiet hint in the header: something to decide, no window that pops up in a show. */
 export function UpdateHint() {
@@ -55,7 +56,7 @@ function useStationsOnline(active: boolean): number {
     if (!active) return;
     let stop = false;
     const look = async () => {
-      const state = await fetch("/api/state").then((res) => res.json() as Promise<CoreState>).catch(() => null);
+      const state = await fetch(kernUrl("/api/state")).then((res) => res.json() as Promise<CoreState>).catch(() => null);
       if (stop || !state) return;
       const connected = new Set(Object.values(state.sessions ?? {}).map((session) => session.deviceId));
       setCount(Object.values(state.devices).filter((d) => !d.virtual && (connected.has(d.id) || state.presence?.[d.id]?.online)).length);

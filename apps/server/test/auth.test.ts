@@ -4,7 +4,9 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ADMIN_SESSION_MS, AdminStore, passwordProblem } from "../src/auth.ts";
+import express from "express";
+import type { AddressInfo } from "node:net";
+import { ADMIN_SESSION_MS, AdminStore, attachAdmin, passwordProblem } from "../src/auth.ts";
 import { announcementTxt } from "../src/discovery.ts";
 
 const dir = () => mkdtempSync(path.join(tmpdir(), "intercom-admin-"));
@@ -65,4 +67,38 @@ test("mDNS record: ports and fingerprint, each TXT entry within 255 bytes", () =
 	assert.deepEqual(txt, { v: "1", proto: "talktome-1.6.9", tls: "4443", media: "4002", fp: "AB".repeat(32) });
 	for (const [key, value] of Object.entries(txt)) assert.ok(`${key}=${value}`.length <= 255);
 	assert.deepEqual(announcementTxt({ port: 4001, tlsPort: null, mediaPort: null, fingerprint: null }), { v: "1", proto: "talktome-1.6.9" });
+});
+
+test("the door is shut in every spelling a route answers to", async () => {
+	const app = express();
+	app.use(express.json());
+	const store = new AdminStore(dir(), "long-enough-pw");
+	attachAdmin(app, store, () => {});
+	const reached: string[] = [];
+	for (const [method, route] of [["get", "/api/transcript"], ["get", "/api/access-keys"], ["get", "/api/fs/list"], ["get", "/api/announce/targets"], ["post", "/api/announce"], ["patch", "/api/automation/announcer"], ["delete", "/api/users/:id"]] as const) {
+		app[method](route, (_req, res) => { reached.push(route); res.json({ ok: true }); });
+	}
+	app.get("/api/state", (_req, res) => { res.json({ ok: true }); });
+	const server = app.listen(0, "127.0.0.1");
+	await new Promise((ready) => server.once("listening", ready));
+	const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const ask = async (method: string, url: string, headers: Record<string, string> = {}) => (await fetch(base + url, { method, headers })).status;
+	try {
+		for (const [method, url] of [["GET", "/api/transcript"], ["GET", "/api/access-keys"], ["GET", "/api/fs/list"], ["GET", "/api/announce/targets"], ["POST", "/api/announce"], ["PATCH", "/api/automation/announcer"], ["DELETE", "/api/users/anna"], ["POST", "/api/admin/control-key"]]) {
+			for (const spelled of [url, url.toUpperCase(), url.replace("/api", "/Api"), `${url}/`, `${url.toUpperCase()}/`]) {
+				assert.equal(await ask(method, spelled), 401, `${method} ${spelled}`);
+			}
+		}
+		assert.deepEqual(reached, []);
+		assert.equal(store.hasControlKey, false);
+		// What is open stays open, and the control key still fits its own routes only.
+		assert.equal(await ask("GET", "/api/state"), 200);
+		const key = { authorization: `Bearer ${await store.issueControlKey()}` };
+		assert.equal(await ask("POST", "/api/announce", key), 200);
+		assert.equal(await ask("POST", "/API/announce/", key), 200);
+		assert.equal(await ask("PATCH", "/API/automation/announcer", key), 401);
+	} finally {
+		server.closeAllConnections();
+		server.close();
+	}
 });
