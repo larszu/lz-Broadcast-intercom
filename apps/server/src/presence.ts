@@ -7,9 +7,44 @@
 // which nobody filled; Companion read `network.online`, which never became
 // false.
 import type { BeltpackDevice, CoreState } from "@broadcast/shared";
+import type { WebSocket, WebSocketServer } from "ws";
 
 /** A station without a connection of its own counts as there this long after a heartbeat. */
 export const HEARTBEAT_MS = 10_000;
+
+/** So often each connection is asked whether the other end is still there. */
+export const PING_MS = 5_000;
+/** That many questions in a row without any sign of life: the connection is dead. */
+const MISSED_PINGS = 3;
+
+/**
+ * A station whose Wi-Fi or battery died never closes its socket, and TCP takes
+ * minutes to notice: it stayed online and kept its channel. Every WebSocket
+ * client answers a ping by itself, browsers too. Counted in pings, not in
+ * milliseconds, so a core that was busy for a while does not drop everybody.
+ */
+export function dropDeadConnections(wss: WebSocketServer, everyMs = PING_MS): () => void {
+	const missed = new WeakMap<WebSocket, number>();
+	wss.on("connection", (ws) => {
+		missed.set(ws, 0);
+		const alive = () => missed.set(ws, 0);
+		ws.on("pong", alive);
+		ws.on("message", alive);
+	});
+	const timer = setInterval(() => {
+		for (const ws of wss.clients) {
+			const count = missed.get(ws) ?? 0;
+			if (count >= MISSED_PINGS) {
+				ws.terminate();
+				continue;
+			}
+			missed.set(ws, count + 1);
+			if (ws.readyState === ws.OPEN) ws.ping();
+		}
+	}, everyMs);
+	timer.unref();
+	return () => clearInterval(timer);
+}
 
 export class Presence {
 	private readonly beats = new Map<string, number>();
