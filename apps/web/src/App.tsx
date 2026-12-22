@@ -8,6 +8,7 @@ import { AdminGate, adminSignOut } from "./views/AdminGate";
 import { MonitorView } from "./views/MonitorView";
 import { ConfigView } from "./views/ConfigView";
 import { FirstStartWizard } from "./views/FirstStartWizard";
+import { UpdateDialog, UpdateHint } from "./views/DesktopUpdate";
 import { FuehrungsHost } from "./views/FuehrungsHost";
 import { useFuehrung, fuehrungStarten, fuehrungErledigt } from "./lib/fuehrung";
 import { useLang } from "./i18n";
@@ -47,11 +48,11 @@ export default function App() {
     || params.get("mode") === "client"
     || ["phone", "web", "feed"].includes(params.get("client") || "");
   // Beltpacks and feed sources come in by link; only the admin's side has a door.
-  return isStation ? <Console /> : <AdminGate><Console /></AdminGate>;
+  return isStation ? <Console /> : <><AdminGate><Console /></AdminGate><UpdateDialog /></>;
 }
 
 function Console() {
-  const { state, setState, events, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
+  const { state, setState, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
   // In der Handy-App ist IMMER Beltpack-Betrieb — auch beim zweiten Start,
@@ -161,6 +162,7 @@ function Console() {
         </nav>
 
         <div className="topBarActions">
+          <UpdateHint />
           <span className="configLabel">{state.activeConfig.name}</span>
           <button className="topBarBtn" onClick={saveConfig}>{t.configSave}</button>
           <button className="topBarBtn" onClick={() => setShowSaveAs((s) => !s)}>{t.configSaveAs}</button>
@@ -188,12 +190,12 @@ function Console() {
         {page === "monitor" && (
           <MonitorView
             state={state}
-            events={events}
+            events={state.events}
             api={api}
           />
         )}
         {page === "setup" && (
-          <ConfigView state={state} events={events} api={api} />
+          <ConfigView state={state} events={state.events} api={api} />
         )}
       </main>
 

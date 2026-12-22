@@ -36,7 +36,7 @@ channel are sent over the same WebSocket the operator UI uses.
 |---|---|
 | **Device is talking** | green while the device has an open talk channel (optionally on a specific channel). |
 | **Device is muted** | red when the chosen input/output is muted (≤ -60 dB). |
-| **Device is offline** | red when the network link reports offline. |
+| **Device is offline** | red when the device is not connected to the core. |
 | **Battery low** | amber when a wireless battery drops below a threshold (ignored while charging). |
 | **Emergency active** | red while the emergency channel is active. |
 | **Connected to core** | green while the module has a live connection. |

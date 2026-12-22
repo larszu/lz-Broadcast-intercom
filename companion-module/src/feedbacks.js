@@ -75,12 +75,12 @@ export function getFeedbacks(instance) {
 		device_offline: {
 			type: 'boolean',
 			name: 'Device is offline',
-			description: 'Active when the device network link reports offline.',
+			description: 'Active when the device is not connected to the core.',
 			defaultStyle: { bgcolor: RED, color: WHITE },
 			options: [deviceOption()],
 			callback: (feedback) => {
 				const device = conn.device(String(feedback.options.device))
-				return device ? device.network?.online === false : false
+				return device ? !conn.online(device) : false
 			},
 		},
 

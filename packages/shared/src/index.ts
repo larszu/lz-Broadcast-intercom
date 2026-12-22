@@ -432,6 +432,36 @@ export type KeywordAction =
   | { kind: "webhook"; url: string }
   | { kind: "osc"; host: string; port: number; address: string };
 
+/** Writing down what is said. Off until the admin switches it on. */
+export interface TranscriptionSettings {
+  enabled: boolean;
+  /** Lines and bookmarks older than this are deleted. */
+  retentionHours: number;
+}
+
+export const TRANSCRIPT_RETENTION_MAX_HOURS = 168;
+
+export const defaultTranscription = (): TranscriptionSettings => ({ enabled: false, retentionHours: 24 });
+
+/**
+ * Is what this station says on the channel written down? The core decides
+ * with it and the screens show it with it, so nobody is written down without
+ * the notice.
+ */
+export function isTranscribed(
+  state: Pick<CoreState, "transcription" | "users">,
+  device: Pick<BeltpackDevice, "userId" | "transcriptionChannelIds">,
+  channelId: string,
+): boolean {
+  if (!state.transcription?.enabled) return false;
+  const chosen = device.transcriptionChannelIds ?? [];
+  const user = device.userId ? state.users[device.userId] : undefined;
+  if (user && !user.permissions.transcriptionChannelIds.includes(channelId)) return false;
+  // An all-call belongs to no channel: it is written down when the station
+  // transcribes anything at all.
+  return channelId === "all" ? chosen.length > 0 : chosen.includes(channelId);
+}
+
 /** A word or phrase in a transcript line triggers an action. */
 export interface KeywordRule {
   id: string;
@@ -528,6 +558,8 @@ export interface CoreState {
   sessions: Record<string, ClientSession>;
   matrixRoutes: MatrixRoute[];
   pluginBridge: PluginBridgeConfig;
+  /** Transcription (optional: older configs lack it, which means off). */
+  transcription?: TranscriptionSettings;
   /** Keyword rules on transcript lines (optional: older configs lack it). */
   keywordRules?: KeywordRule[];
   /** Live caption feed (optional: older configs lack it). */
@@ -1391,4 +1423,41 @@ export function applyIntercomPlan(
   });
 
   return { state: { ...state, channels, users }, diff };
+}
+
+// ── Updates of the desktop app ──────────────────────────────
+/**
+ * How this copy of the desktop app gets a new version:
+ *   restart   — downloads the installer and starts it (Windows, installed)
+ *   installer — downloads and checks the DMG, the operator replaces the app
+ *               (macOS without a Developer ID cannot replace itself)
+ *   page      — the release page (Windows portable: one loose file, wherever
+ *               the operator keeps it)
+ */
+export type UpdateWay = "restart" | "installer" | "page";
+
+export type UpdateProblem =
+  /** No connection to the release server. */
+  | "offline"
+  /** The release server answered, but the check failed. */
+  | "check"
+  /** The manifest names another product, version, platform or format. */
+  | "package"
+  /** The file is not the one the manifest describes (SHA-512). */
+  | "integrity"
+  | "download"
+  | "install";
+
+export interface DesktopUpdateState {
+  phase: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "problem";
+  way: UpdateWay;
+  /** The version that is running. */
+  current: string;
+  /** The version on offer (phases available, downloading, ready). */
+  version?: string;
+  releaseDate?: string;
+  /** What changed, as plain text. */
+  notes?: string;
+  percent?: number;
+  problem?: UpdateProblem;
 }

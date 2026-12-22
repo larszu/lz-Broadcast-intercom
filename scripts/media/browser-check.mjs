@@ -175,6 +175,21 @@ try {
 	const b = await openBeltpack("web-rtccheck-b");
 	await until("both beltpacks to receive over WebRTC", async () => (await station(a.deviceId))?.receiving && (await station(b.deviceId))?.receiving);
 	check("both beltpacks have a receive transport", true);
+	// Nobody is written down without having chosen it and without seeing it.
+	const chosen = async () => (await api("GET", "/api/state")).devices[a.deviceId].transcriptionChannelIds;
+	const pageText = (page) => page.evaluate("document.body.innerText");
+	const offered = (page) => page.evaluate(`document.querySelectorAll(".phoneChannelCard.selected .phoneListenToggle").length`);
+	check("a beltpack does not switch transcription on by itself", (await chosen()).length === 0, JSON.stringify(await chosen()));
+	check("…and does not offer it before the admin allows it", (await offered(a)) === 1);
+	await api("PATCH", "/api/transcription/settings", { enabled: true });
+	await until("the choice on the beltpack", async () => (await offered(a)) === 2);
+	check("once allowed it is offered, still off", (await chosen()).length === 0);
+	await a.evaluate(`document.querySelectorAll(".phoneChannelCard.selected .phoneListenToggle input")[1].click()`);
+	await until("the notice on both beltpacks", async () => /written down|mitgeschrieben/.test(await pageText(a)) && (await pageText(b)).includes(`: ${a.deviceId}`));
+	check("chosen: the speaker and the others on the channel see it", (await chosen()).length === 1);
+	await api("PATCH", "/api/transcription/settings", { enabled: false });
+	await until("the notice to go", async () => !/written down|mitgeschrieben/.test(await pageText(a)));
+	check("switched off by the admin, the notice goes", true);
 	check("the page says which audio path it is on", /WebRTC/.test(await a.evaluate(`document.querySelector(".phoneConn")?.title || ""`)));
 
 	// Microphone on at A (Chrome's fake device beeps).

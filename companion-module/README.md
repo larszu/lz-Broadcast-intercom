@@ -63,8 +63,8 @@ imports via **Import custom module**.
 npm run check               # node --check on every source file
 npx companion-module-check  # validate manifest + module against the framework
 
-# End-to-end against a running core on 127.0.0.1:4001:
-node test/integration.mjs
+# End-to-end against a running core on 127.0.0.1:4001 (replaces its control key):
+ADMIN_PASSWORD=… node test/integration.mjs
 ```
 
 `test/integration.mjs` mocks the Companion host and drives the real module logic

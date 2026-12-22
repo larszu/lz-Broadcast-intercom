@@ -136,10 +136,14 @@ jobs:
       - name: Stichwort-Regeln loesen nur bei ganzen Woertern aus
         run: npm run automation:check
 
+      # esbuild buendelt die Desktop-Huelle, ohne ihre Typen anzusehen.
+      - name: Desktop-Huelle (Typen)
+        run: npm run typecheck:desktop
+
       # Der Medienweg laeuft gegen einen echten mediasoup-Worker: wer wen
       # hoeren darf, entscheidet der Kern — ein Empfaenger, der den Kanal
       # verlaesst, verliert den Ton serverseitig.
-      - name: Medienweg (Node-Tests)
+      - name: Medienweg, Ansagen, Updates (Node-Tests)
         run: npm test
 
       # GPL, AGPL, SSPL und unklare Lizenzen haben in dem, was ausgeliefert
@@ -180,6 +184,17 @@ jobs:
       # Spezifikation, ueber Socket.IO neben dem eigenen /ws.
       - name: talktome-Protokoll (Stellvertreter des Headless-Panels)
         run: npm run test:compat
+
+      # Das Companion-Modul selbst, mit Steuerschluessel gegen den laufenden
+      # Kern — bis hierher startete diesen Lauf nur, wer daran dachte.
+      - name: Companion-Modul gegen den Kern
+        working-directory: companion-module
+        env:
+          ADMIN_PASSWORD: check-admin-password
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          node test/integration.mjs
 
       # Zwei echte Browser-Beltpacks (Chrome des Runners, Kunst-Mikrofon)
       # sprechen ueber WebRTC durch den laufenden Kern. Gelesen wird die

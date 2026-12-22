@@ -50,7 +50,7 @@ export function getVariableValues(instance) {
 			? state?.channels?.[d.talkChannelId]?.name ?? d.talkChannelId
 			: '-'
 		values[`device_${s}_battery`] = d.battery?.percent ?? '-'
-		values[`device_${s}_online`] = d.network?.online === false ? 'no' : 'yes'
+		values[`device_${s}_online`] = conn.online(d) ? 'yes' : 'no'
 	}
 
 	return values

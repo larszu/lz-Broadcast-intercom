@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { kernUrl, kernWsUrl } from "../lib/kern";
-import type { CoreState, EventItem, MediaStatus, ServerMessage } from "@broadcast/shared";
+import type { CoreState, MediaStatus, ServerMessage } from "@broadcast/shared";
 
 export type AudioChunkPayload = Extract<ServerMessage, { type: "audio_chunk" }>["payload"];
 export type MediaMessage = Extract<ServerMessage, { type: "media_response" | "media_producer" | "media_producer_closed" }>;
@@ -28,7 +28,6 @@ const emptyState: CoreState = {
 
 export function useIntercomStore() {
   const [state, setState] = useState<CoreState>(emptyState);
-  const [events, setEvents] = useState<EventItem[]>([]);
   const [connected, setConnected] = useState(false);
   // Counts sockets: whatever was registered on the previous one is gone on
   // the server and has to be sent again.
@@ -100,10 +99,6 @@ export function useIntercomStore() {
         if (msg.type === "state") {
           setState(msg.payload as CoreState);
         }
-        if (msg.type === "event") {
-          const event = msg.payload as EventItem;
-          setEvents((prev) => [event, ...prev].slice(0, 300));
-        }
         if (msg.type === "audio_chunk") {
           audioChunkHandlerRef.current?.(msg.payload);
         }
@@ -123,5 +118,5 @@ export function useIntercomStore() {
     };
   }, []);
 
-  return { state, setState, events, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler };
+  return { state, setState, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler };
 }

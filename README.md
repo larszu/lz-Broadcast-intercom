@@ -35,14 +35,16 @@ publishes by itself — nothing in this repo needs changing.
 - **Admin sign-in** — setup, users, keys and every other change need the admin. The password is set at first start (there is no default; at least 10 characters), the session is an HttpOnly cookie for twelve hours. The first start also shows where the core is reachable and takes the first partylines. Reading the state and the beltpacks' own WebSocket stay open: beltpacks come in by invite link. Bitfocus Companion gets a **control key** (Setup → Settings & Logs) that may press keys, load a show and make the [announcements](#announcements-from-another-program) the admin has allowed — nothing else
 - **Found without an address** — the core announces itself by mDNS as `_lzintercom._tcp` with its HTTPS port, media port and certificate fingerprint
 - **Device Manager** — hardware beltpacks (Ethernet/DECT/WiFi) with full config; browser beltpacks via invite link, which the admin can **revoke** (removed and refused until restored; the phone says so and reconnects by itself once restored)
+- **Online means connected** — monitor, device list and Companion show the same: a station is online while it holds its connection (or keeps sending heartbeats) and offline as soon as that ends. One that vanishes while talking is released after five seconds; a short dropout keeps the talk
 - **Companion / Stream Deck control** — REST control endpoint plus a ready-to-use [Bitfocus Companion module](companion-module/) (`companion-module/`)
-- **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks until *Clear transcript*
+- **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view (Monitor → Transcripts) filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks. See [Transcription and privacy](#transcription-and-privacy)
 - **Keyword rules** (Setup → Automation) — a word or phrase in a transcript line sends an **OSC** message (UDP; address, then text, channel, speaker, keyword as strings) or a **webhook** (POST JSON), optionally only for one channel; whole words only, at most once per second per rule, a *Test* button sends a sample line. Stored in the show config; REST under `/api/automation/rules`
 - **Live captions** (Setup → Automation) — every transcript line of all or chosen channels goes out immediately as one **OSC** message, by default `/lzvm/caption s:text` to [LZ Vision Mixer](https://github.com/larszu/lz-vision-mixer) (`127.0.0.1:4210`), which shows it in its captions graphic; optionally as "Speaker: text" and with a layer number as a second `i` argument; at most 10 lines per second, a *Test* button sends a sample caption. Stored in the show config; REST `GET`/`PATCH /api/automation/captions`, `POST /api/automation/captions/test`
 - **Announcements** (Setup → Automation) — another program, such as the auto director of LZ Camera Bridge, speaks short WAV sentences into a channel or to one person. The voice is a station with a name, talk rights and matrix like any other, off until the admin allows a target; people who talk come first. See [Announcements](#announcements-from-another-program)
 - **Plugin Bridge** — optional VST/audio plugin integration via WebSocket
 - **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. Optional like Vosk — without it the core stays on PCM over WebSocket; `GET /api/media/status` says which path is active. The core listens in on a talking station itself (Opus decoded to 16 kHz PCM), so **transcription, keyword rules and live captions** follow what is actually said on the channel, a line ends when the talk ends, and listeners that cannot receive WebRTC still get the audio as PCM. The **browser beltpack** talks and listens this way: the microphone is sent as Opus only while the station talks (no RTP leaves the browser otherwise), also when a Companion key opens the talk; if WebRTC cannot be set up it keeps working over PCM. After a reconnect the beltpack registers again by itself. The **desktop app** (Electron 45, Node 24) carries the engine's worker for Windows x64 and for both macOS architectures; the release run starts the packaged app and fails if it comes up without it
 - **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
+- **Updates on request** — the desktop app says when there is a new version, and downloads and installs it only when asked ([details](#updates))
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
 - **Phone apps (iOS and Android)** — the beltpack as a real app: install it, open it, pick the intercom, talk. No certificate warning and no link to paste, because the app is a secure context by itself — it reaches the core over plain `http://<core>:4001` and still gets the microphone on the first press. It keeps running when the screen goes off. The app is the beltpack and nothing else; the console stays in the browser. Built in CI for both platforms (`npm run app:sync` locally), the Android debug APK comes out of the run as an artifact ([details](docs/apps.md))
@@ -395,13 +397,46 @@ Releases are built in CI: pushing a `v*` tag runs
 `windows-latest` and `macos-latest` and attaches the `.exe` (Windows), `.dmg` +
 `.zip` (macOS universal) and the `electron-updater` manifests
 (`latest.yml` / `latest-mac.yml`) to the GitHub Release. Installers are named
-`LZ Broadcast Intercom-<version>-<arch>.<ext>`. macOS is ad-hoc signed
+`LZ-Broadcast-Intercom-<version>-<arch>.<ext>` (no spaces: GitHub would rename
+the file, and the update manifest would point at nothing — the run checks that
+every file a manifest names is there). macOS is ad-hoc signed
 (no paid certificate), so first launch needs right-click → **Open**; Windows is
 unsigned (SmartScreen shows "unknown publisher").
 
-The desktop window gets a preload (`dist/preload.cjs`) with one bridge: the
-device library token, encrypted by the main process with Electron
-`safeStorage`. See [docs/device-library.md](docs/device-library.md).
+### Updates
+
+The app looks for a new release at every start and through **Check for updates…**
+(app menu on macOS, Help on Windows) or Setup → Settings & Logs → About. It asks
+GitHub, nothing else, and works without an answer. Three steps, and the last two
+only happen when you press the button:
+
+1. **Check** — version, date and changes. During a show nothing pops up; an
+   *Update x.y.z* button appears in the header.
+2. **Download** — the intercom keeps running. The file must have the name for
+   this product, version, architecture and format, and the SHA-512 the release
+   names; otherwise it is deleted and the installed version stays.
+3. **Install** — closes the app, and with it the intercom. The window says how
+   many stations are connected at that moment.
+
+| Copy | Step 3 |
+|---|---|
+| Windows, installed | installs and starts again |
+| macOS | the checked DMG opens from Downloads; you drag the app into Applications. macOS lets an app replace itself only with an Apple Developer ID signature, which this build does not have |
+| Windows, portable | the release page opens, you take the new file |
+
+Shows, passwords and models stay in the user-data folder and are not touched.
+The manifest itself is not signed yet; it is as trustworthy as the GitHub
+release it comes from. Updates cover the desktop app with the core and media
+worker inside it. A core you run yourself (Pi, container, `npm`) and the
+browser beltpacks it serves are updated there, not from this window. Versions up
+to 0.3.0 have no update check: install the next one by hand.
+
+`node apps/desktop/check-updates.mjs` takes a packaged app through all of this
+against a stand-in for GitHub; the release run does it on Windows and macOS.
+
+The desktop window gets a preload (`dist/preload.cjs`) with two bridges: the
+updates, and the device library token, encrypted by the main process with
+Electron `safeStorage`. See [docs/device-library.md](docs/device-library.md).
 
 Configs and Vosk models are stored in the OS user-data directory when running as
 the packaged app (the app bundle itself is read-only); the core reads
@@ -430,7 +465,8 @@ direct-call temporary channels).
 
 The media engine is tested against a real mediasoup worker, without a browser
 or an audio device — who is told about a talker, who may consume, and that a
-listener who leaves is cut on the server:
+listener who leaves is cut on the server. The same run covers the update
+sequence of the desktop app:
 
 ```bash
 npm test
@@ -458,7 +494,8 @@ npm run library:check       # facet round trip, no project data, sync, offline c
 ```
 
 The Companion module has its own end-to-end test that drives the real module
-logic against a running core — see [`companion-module/`](companion-module/).
+logic against a running core, signed in with a control key; CI runs it too — see
+[`companion-module/`](companion-module/).
 
 The README pictures are taken the same way — headless Chrome against a running
 core, demo show seeded, always the same sizes:
@@ -636,6 +673,7 @@ sign-in itself, the talktome login, and — with the control key —
 | PATCH | `/api/matrix` | Set a matrix route (from → to on channel) |
 | GET/PATCH | `/api/audio/plugin-bridge` | Plugin bridge config |
 | GET | `/api/transcription/status` | Vosk model / module status |
+| PATCH | `/api/transcription/settings` | Transcription on or off, retention period `{ enabled, retentionHours }` |
 | POST | `/api/transcription/model/install` | Download & install a Vosk model |
 | GET | `/api/configs` | List saved configs + active |
 | POST | `/api/configs/new` \| `/load` \| `/save` | Create / load / save a config |
@@ -651,6 +689,33 @@ sign-in itself, the talktome login, and — with the control key —
 Request body: `{ action, deviceId?, slotIndex? }`. Actions that target a device
 (`ptt_*`, `mute_*`, `volume_*`) require a valid `deviceId`; `ptt_*` uses
 `slotIndex` to pick the channel from the device's assigned channels.
+
+---
+
+## Transcription and privacy
+
+Transcription is **off** until the admin allows it (Monitor → Transcripts). Speech
+is recognised on the core; the audio does not leave it.
+
+- **Each person chooses.** Once allowed, every channel on the browser beltpack
+  gets *Transcribe me here*, off by default. The admin can set it per station
+  under Devices; the person sees it and can switch it off.
+- **Everyone sees it.** A beltpack says when its own speech is written down and
+  for how long, and each channel names the stations transcribed on it. DECT
+  beltpacks and stations on the talktome protocol cannot show this: tell those
+  people before you switch them on.
+- **Lines are deleted** after 24 hours by default (1 hour to 7 days), bookmarks
+  with them, and at once with *Clear transcript*. Show files hold no transcript
+  lines. What has left the core is outside its reach: exported files, captions,
+  OSC messages and webhooks.
+- **Who can read it:** the full transcript and its export need the admin. The
+  latest lines are part of the event list, which every connected station
+  receives.
+
+Show files from v0.3.0 or earlier start with transcription off for everyone,
+because the browser beltpack used to switch it on by itself. Lines they still
+hold are dropped when the file is loaded, gone from it with the next save and
+from its `.bak` copy with the one after.
 
 ---
 
