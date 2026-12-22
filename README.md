@@ -530,7 +530,7 @@ SDK, so both are built in CI; locally these are the commands
 npm run app:sync            # build the web UI and copy it into ios/ and android/
 npm run ios:open            # Xcode
 npm run android:open        # Android Studio
-npm run app:bilder          # icon and splash from favicon.svg
+npm run app:bilder          # icon and splash from scripts/app-symbol.svg
 npm run app:check           # every path to the core goes through kernUrl(), permissions in place
 npm run app:probe           # drive the built UI from a foreign origin with a faked native shell
 ```
