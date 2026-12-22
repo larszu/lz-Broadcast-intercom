@@ -74,7 +74,7 @@ jobs:
         run: |
           set -o pipefail
           cd android
-          ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest | tail -n 30
+          ./gradlew --no-daemon assembleDebug :app:assembleDebugAndroidTest | tail -n 30
 
       # GEMESSEN am 2026-12-22: Ohne diese Regel meldet der Runner
       # "hardware acceleration is not available", der Emulator startet mit
