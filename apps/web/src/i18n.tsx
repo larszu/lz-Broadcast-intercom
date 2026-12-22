@@ -46,6 +46,17 @@ const EN = {
   captionsTestSent: "Test caption sent.",
   captionsFailed: "Live captions could not be saved or sent",
 
+  // ── Announcements ──────────────────────────────────────
+  announcerTitle: "Announcements",
+  announcerIntro: "Another program, such as the auto director of LZ Camera Bridge, speaks short sentences over the intercom. It signs in with the control key (Settings & Logs). While a person talks on the channel, an announcement waits up to two seconds and is then dropped, unless it is urgent. Announcements never trigger keyword rules.",
+  announcerName: "Shown as",
+  announcerChannels: "May talk on",
+  announcerPeople: "May address one person directly",
+  announcerEmergency: "May use the Emergency channel",
+  announcerSaved: "Announcements saved.",
+  announcerFailed: "Announcements could not be saved",
+  talksToYou: "{name} talks to you",
+
   // ── Intercom plan import (B-41.2) ──────────────────────
   planTitle: "Intercom plan from the AV Planner",
   planIntro:
@@ -306,8 +317,8 @@ const EN = {
   feedSourceUnknown: "This feed does not exist. Create it first (POST /api/feeds).",
   feedSourceNoEngine: "Feeds need the media engine of the core.",
   aboutLicences: "Open-source licences",
-  controlKeyTitle: "Companion control key",
-  controlKeyIntro: "Lets Bitfocus Companion press talk, mute and volume keys and load a show without being the admin. Enter it in the module's settings. A new key replaces the old one.",
+  controlKeyTitle: "Control key",
+  controlKeyIntro: "Lets Bitfocus Companion press talk, mute and volume keys and load a show without being the admin, and lets another program make the announcements allowed under Automation. Enter it in the settings of the module or program. A new key replaces the old one.",
   controlKeyBtn: "Create control key",
   controlKeyShown: "Shown only now:",
   adminSetupTitle: "Set the admin password",
@@ -628,6 +639,17 @@ const DE: typeof EN = {
   captionsTestSent: "Test-Untertitel gesendet.",
   captionsFailed: "Die Live-Untertitel ließen sich nicht speichern oder senden",
 
+  // ── Announcements ──────────────────────────────────────
+  announcerTitle: "Ansagen",
+  announcerIntro: "Ein anderes Programm, etwa die Auto-Regie der LZ Camera Bridge, spricht kurze Sätze über das Intercom. Es meldet sich mit dem Steuerschlüssel an (Einstellungen & Logs). Spricht ein Mensch auf dem Kanal, wartet eine Ansage bis zu zwei Sekunden und entfällt dann, außer sie ist dringend. Ansagen lösen keine Stichwort-Regeln aus.",
+  announcerName: "Angezeigter Name",
+  announcerChannels: "Darf sprechen auf",
+  announcerPeople: "Darf eine Person direkt ansprechen",
+  announcerEmergency: "Darf den Notfallkanal benutzen",
+  announcerSaved: "Ansagen gespeichert.",
+  announcerFailed: "Die Ansagen ließen sich nicht speichern",
+  talksToYou: "{name} spricht mit dir",
+
   // ── Intercom-Plan-Import (B-41.2) ──────────────────────
   planTitle: "Intercom-Plan aus dem AV-Planner",
   planIntro:
@@ -851,8 +873,8 @@ const DE: typeof EN = {
   feedSourceUnknown: "Diesen Feed gibt es nicht. Erst anlegen (POST /api/feeds).",
   feedSourceNoEngine: "Feeds brauchen den Medienweg des Kerns.",
   aboutLicences: "Open-Source-Lizenzen",
-  controlKeyTitle: "Steuerschlüssel für Companion",
-  controlKeyIntro: "Damit drückt Bitfocus Companion Sprech-, Stumm- und Lautstärketasten und lädt eine Show, ohne Admin zu sein. In den Einstellungen des Moduls eintragen. Ein neuer Schlüssel ersetzt den alten.",
+  controlKeyTitle: "Steuerschlüssel",
+  controlKeyIntro: "Damit drückt Bitfocus Companion Sprech-, Stumm- und Lautstärketasten und lädt eine Show, ohne Admin zu sein; ein anderes Programm macht damit die unter Automatisierung erlaubten Ansagen. In den Einstellungen des Moduls oder Programms eintragen. Ein neuer Schlüssel ersetzt den alten.",
   controlKeyBtn: "Steuerschlüssel erzeugen",
   controlKeyShown: "Nur jetzt sichtbar:",
   adminSetupTitle: "Admin-Passwort festlegen",

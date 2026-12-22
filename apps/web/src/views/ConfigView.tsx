@@ -12,6 +12,7 @@ import { PlanImport } from "./PlanImport";
 import { DeviceTypesView } from "./DeviceTypesView";
 import { AutomationView } from "./AutomationView";
 import { CaptionFeedView } from "./CaptionFeedView";
+import { AnnouncerView } from "./AnnouncerView";
 import { useLang } from "../i18n";
 
 interface Props {
@@ -100,6 +101,7 @@ export function ConfigView({ state, events, api }: Props) {
           <div className="configAudioPane">
             <AutomationView state={state} api={api} />
             <CaptionFeedView state={state} api={api} />
+            <AnnouncerView state={state} api={api} />
           </div>
         )}
 

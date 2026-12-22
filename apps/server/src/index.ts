@@ -19,6 +19,7 @@ import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { attachTalktomeCompat } from "./compat/talktome.js";
 import { AdminStore, attachAdmin } from "./auth.js";
 import { announceCore } from "./discovery.js";
+import { AnnounceError, Announcer, announcerFromBody, attachAnnounce, syncAnnouncerDevice } from "./announce.js";
 import { TRANSCRIPT_FORMATS, TranscriptLog, type TranscriptFormat } from "./transcriptLog.js";
 import {
 	CAPTION_MAX_PER_SECOND,
@@ -65,6 +66,10 @@ import {
 	diffIntercomPlan,
 	readIntercomPlan,
 	applyAudioControl,
+	ANNOUNCER_DEVICE_ID,
+	defaultAnnouncer,
+	directTalkUserId,
+	talkTargetName,
 	FEED_PEER_PREFIX,
 	SYSTEM_CHANNEL_ANNOUNCEMENT,
 	SYSTEM_CHANNEL_EMERGENCY,
@@ -272,6 +277,7 @@ function createInitialState(configName: string): CoreState {
 		pluginBridge: defaultPluginBridge(),
 		keywordRules: [],
 		captionFeed: defaultCaptionFeed(),
+		announcer: defaultAnnouncer(),
 		revokedDeviceIds: [],
 		events: [],
 	};
@@ -492,6 +498,7 @@ function hydrateState(raw: Partial<CoreState>, configName: string, updatedAt?: n
 		pluginBridge: { ...defaultPluginBridge(), ...(raw.pluginBridge || {}) },
 		keywordRules: Array.isArray(raw.keywordRules) ? raw.keywordRules : [],
 		captionFeed: { ...defaultCaptionFeed(), ...(raw.captionFeed || {}) },
+		announcer: { ...defaultAnnouncer(), ...(raw.announcer || {}) },
 		revokedDeviceIds: Array.isArray(raw.revokedDeviceIds) ? raw.revokedDeviceIds.map(String) : [],
 		feeds: raw.feeds && typeof raw.feeds === "object" ? raw.feeds : {},
 		events: raw.events || [],
@@ -509,6 +516,11 @@ function hydrateState(raw: Partial<CoreState>, configName: string, updatedAt?: n
 		user.callBehavior = sanitizeCallBehavior(user.callBehavior);
 		user.assignedDeviceIds = user.assignedDeviceIds || [];
 	});
+
+	// The announcing voice is derived from the settings, never read from the
+	// file — which may have been written in the middle of a sentence.
+	delete hydrated.devices[ANNOUNCER_DEVICE_ID];
+	syncAnnouncerDevice(hydrated);
 
 	return hydrated;
 }
@@ -607,6 +619,7 @@ const wsDeviceMap = new Map<import("ws").WebSocket, string>();
 // Talk wird nach `callBehavior.activeTimeSec` Sekunden automatisch beendet.
 const talkAutoReleaseTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let talktomeCompat: ReturnType<typeof attachTalktomeCompat> | undefined;
+let announcer: Announcer | undefined;
 /** SHA-256 of the core's own certificate, once TLS is up. */
 let tlsFingerprint: string | null = null;
 
@@ -671,6 +684,7 @@ function emitState(): void {
 	// learns who talks to whom now.
 	void mediaEngine?.sync();
 	talktomeCompat?.stateChanged();
+	announcer?.stateChanged();
 }
 
 /** Alias für emit — semantisch: an alle Clients senden */
@@ -801,7 +815,7 @@ function routeTalkEvent(deviceId: string, channelId?: string): void {
 		.map((id) => state.devices[id].label)
 		.join(", ");
 
-	const channelName = channelId === ALL_CALL ? "ALL CALL" : (state.channels[channelId]?.name || channelId);
+	const channelName = talkTargetName(state, channelId);
 	emitEvent("talk", `${source.label} TALK ${channelName}${listeners ? ` -> listeners: ${listeners}` : ""}`);
 }
 
@@ -887,12 +901,16 @@ function transcriptionWanted(device: BeltpackDevice, channelId: string): boolean
 }
 
 function emitTranscriptLine(device: BeltpackDevice, channelId: string, text: string): void {
-	const channelName = channelId === ALL_CALL ? "ALL CALL" : state.channels[channelId]?.name || channelId;
-	transcriptLog.add({ id: randomUUID(), ts: now(), kind: "line", channelId, channelName, sender: device.label, text });
-	emitEvent("transcript", `[${channelName}] ${device.label}: ${text}`);
-	const hit = { channelId, channelName, sender: device.label, text, ts: now() };
+	const hit = writeTranscriptLine(device, channelId, text);
 	runKeywordRules(hit);
 	runCaptionFeed(hit);
+}
+
+function writeTranscriptLine(device: BeltpackDevice, channelId: string, text: string): TranscriptHit {
+	const hit = { channelId, channelName: talkTargetName(state, channelId), sender: device.label, text, ts: now() };
+	transcriptLog.add({ id: randomUUID(), kind: "line", ...hit });
+	emitEvent("transcript", `[${hit.channelName}] ${hit.sender}: ${text}`);
+	return hit;
 }
 
 /** Feeds 16-bit mono PCM to the recognizer of this station and channel. */
@@ -957,7 +975,8 @@ function pcmOnlyRecipients(senderDeviceId: string, channelId: string): string[] 
 function tapWanted(deviceId: string): boolean {
 	const device = ensureDevice(deviceId);
 	const channelId = device?.talkChannelId;
-	if (!device || !channelId || !opusDecoders.available) return false;
+	// The announcing voice needs no ear: its sentence and its PCM are known.
+	if (!device || device.virtual || !channelId || !opusDecoders.available) return false;
 	return transcriptionWanted(device, channelId) || pcmOnlyRecipients(deviceId, channelId).length > 0;
 }
 
@@ -1015,7 +1034,14 @@ function upsertMatrixRoute(route: MatrixRoute): void {
 	state.matrixRoutes.push(route);
 }
 
+/** Client messages in the name of the announcing voice are nobody's to send. */
+function claimsAnnouncer(message: ClientMessage): boolean {
+	const payload = message.payload as { id?: unknown; fromDeviceId?: unknown } | undefined;
+	return payload?.id === ANNOUNCER_DEVICE_ID || payload?.fromDeviceId === ANNOUNCER_DEVICE_ID;
+}
+
 function handleMessage(message: ClientMessage): void {
+	if (claimsAnnouncer(message)) return;
 	switch (message.type) {
 		case "register_antenna": {
 			const antenna: DectAntenna = {
@@ -1124,6 +1150,9 @@ function handleMessage(message: ClientMessage): void {
 			if (!device) {
 				return;
 			}
+
+			// One person's ear is not a channel: only the announcing voice goes there.
+			if (directTalkUserId(String(message.payload.channelId)) !== null) return;
 
 			const assignedUser = ensureUser(device.userId);
 			if (assignedUser) {
@@ -1357,6 +1386,79 @@ talktomeCompat = attachTalktomeCompat(
 	DATA_DIR,
 );
 talktomeCompat.attach(server);
+
+// ─── Announcements from other programs (auto director, show control) ─────────
+
+/** A station that can be on air: connected, or sending heartbeats. */
+function stationPresent(deviceId: string): boolean {
+	return (
+		mediaNotifiers.has(deviceId) ||
+		[...wsDeviceMap.values()].includes(deviceId) ||
+		now() - (state.devices[deviceId]?.lastSeenAt ?? 0) < 10_000
+	);
+}
+
+announcer = new Announcer({
+	state: () => state,
+	engine: () => mediaEngine,
+	present: stationPresent,
+	talk: (talkChannelId) => {
+		const device = ensureDevice(ANNOUNCER_DEVICE_ID);
+		if (!device) return;
+		device.talkChannelId = talkChannelId;
+		if (talkChannelId) device.lastSeenAt = now();
+		routeTalkEvent(device.id, talkChannelId);
+	},
+	sendPcm: (channelId, sampleRate, pcm, opus) => {
+		const to = opus ? pcmOnlyRecipients(ANNOUNCER_DEVICE_ID, channelId) : talkRecipients(state, ANNOUNCER_DEVICE_ID, channelId);
+		if (to.length === 0) return;
+		sendToDevices(to, {
+			type: "audio_chunk",
+			payload: { fromDeviceId: ANNOUNCER_DEVICE_ID, channelId, sampleRate, audio: pcm.toString("base64") },
+		});
+	},
+	line: (channelId, text) => {
+		const device = ensureDevice(ANNOUNCER_DEVICE_ID);
+		if (!device) return;
+		const hit = writeTranscriptLine(device, channelId, text);
+		// No keyword rules: a rule could trigger the program that announces, and
+		// that would be a loop. A word to one person is no caption either.
+		if (directTalkUserId(channelId) === null) runCaptionFeed(hit);
+	},
+	event: (text) => emitEvent("system", text),
+});
+attachAnnounce(app, announcer, () => state);
+
+/** Station and media of the announcing voice follow its settings. */
+function announcerChanged(): void {
+	syncAnnouncerDevice(state);
+	if (state.devices[ANNOUNCER_DEVICE_ID]) announcer?.prepare();
+	else void mediaEngine?.removePeer(ANNOUNCER_DEVICE_ID);
+}
+
+app.get("/api/automation/announcer", (_req, res) => {
+	res.json({ ok: true, announcer: state.announcer ?? defaultAnnouncer() });
+});
+
+app.patch("/api/automation/announcer", async (req, res) => {
+	try {
+		state.announcer = announcerFromBody(req.body, state);
+	} catch (error) {
+		if (!(error instanceof AnnounceError)) throw error;
+		res.status(error.status).json({ ok: false, error: error.message });
+		return;
+	}
+	announcerChanged();
+	emitEvent("config", `Announcements by ${state.announcer.name} changed`);
+	await saveConfig();
+	res.json({ ok: true, announcer: state.announcer });
+});
+
+/** The announcing voice is set up under Automation, not as a device. */
+app.use("/api/devices/:id", (req, res, next) => {
+	if (req.method === "GET" || req.params.id !== ANNOUNCER_DEVICE_ID) return next();
+	res.status(400).json({ ok: false, error: "This voice is set up under Setup → Automation" });
+});
 
 app.get("/api/state", (_req, res) => {
 	res.json(state);
@@ -1769,6 +1871,7 @@ app.get("/api/configs", async (_req, res) => {
 app.post("/api/configs/new", async (req, res) => {
 	const name = sanitizeConfigName(req.body?.name || "default");
 	state = createInitialState(name);
+	announcerChanged();
 	await saveConfig(name);
 	emitEvent("config", `Created new config ${name}`);
 	res.json({ ok: true, state });
@@ -1778,6 +1881,7 @@ app.post("/api/configs/load", async (req, res) => {
 	try {
 		const name = sanitizeConfigName(req.body?.name || "default");
 		state = await loadConfig(name);
+		announcerChanged();
 		emitEvent("config", `Loaded config ${name}`);
 		res.json({ ok: true, state });
 	} catch {
@@ -1873,6 +1977,8 @@ app.delete("/api/channels/:id", (req, res) => {
 		user.permissions.transcriptionChannelIds = user.permissions.transcriptionChannelIds.filter((id) => id !== channelId);
 		user.updatedAt = now();
 	});
+	if (state.announcer) state.announcer.channelIds = state.announcer.channelIds.filter((id) => id !== channelId);
+	announcerChanged();
 	emitEvent("assign", `Channel ${channelId} deleted`);
 	res.json({ ok: true, state });
 });
@@ -2009,6 +2115,10 @@ app.post("/api/control/action", (req, res) => {
 				res.status(404).json({ ok: false, error: "Device not found" });
 				return;
 			}
+			if (device.virtual) {
+				res.status(400).json({ ok: false, error: "This voice has no talk key" });
+				return;
+			}
 			const channelId = device.channelIds[slotIndex ?? 0];
 			if (!channelId) {
 				res.status(400).json({ ok: false, error: "No channel at slot index" });
@@ -2066,6 +2176,10 @@ app.post("/api/devices", (req, res) => {
 	const id = String(req.body?.id || "").trim();
 	if (!id) {
 		res.status(400).json({ ok: false, error: "Missing device id" });
+		return;
+	}
+	if (id === ANNOUNCER_DEVICE_ID) {
+		res.status(400).json({ ok: false, error: "This voice is set up under Setup → Automation" });
 		return;
 	}
 	if (state.devices[id]) {
@@ -2306,6 +2420,7 @@ wss.on("connection", (ws) => {
 				);
 				return;
 			}
+			if (claimsAnnouncer(parsed)) return;
 			// Track which device this connection represents and create/update session
 			if (parsed.type === "register_device") {
 				const deviceId = parsed.payload.id;
@@ -2485,6 +2600,7 @@ async function initializeState(): Promise<void> {
 	});
 
 	Object.values(state.devices).forEach((device) => {
+		if (device.virtual) return;
 		applyUserPermissions(device);
 		assignDeviceToUser(device.id, device.userId);
 	});
@@ -2531,6 +2647,7 @@ initializeState()
 			});
 			mediaEngine = started.engine;
 			mediaStatus = started.status;
+			announcer?.prepare();
 		} else {
 			mediaStatus = { engine: "ws-pcm", reason: "switched off (INTERCOM_MEDIA=0)" };
 		}

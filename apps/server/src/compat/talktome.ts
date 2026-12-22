@@ -23,7 +23,7 @@ import type { Express, Request } from "express";
 import type { Server as HttpServer } from "node:http";
 import { Server as IoServer, type Socket } from "socket.io";
 import type { Channel, ClientMessage, CoreState, IntercomUser, ServerMessage } from "@broadcast/shared";
-import { FEED_PEER_PREFIX } from "@broadcast/shared";
+import { FEED_PEER_PREFIX, directTalkUserId } from "@broadcast/shared";
 import type { MediaEngine } from "../media/engine.js";
 import { ALL_CALL } from "../media/routing.js";
 import { CompatStore, TokenStore, createFailureLimiter } from "./accessKeys.js";
@@ -211,8 +211,8 @@ export function attachTalktomeCompat(app: Express, host: CompatHost, dataDir: st
 		let appData: Record<string, unknown>;
 		if (a.fromDeviceId.startsWith(FEED_PEER_PREFIX) || isFeedChannel(channel)) {
 			appData = { type: "feed", id: store.idOf("channels", a.channelId) };
-		} else if (a.channelId === ALL_CALL) {
-			// An all-call is no conference: it reaches the client as direct talk.
+		} else if (a.channelId === ALL_CALL || directTalkUserId(a.channelId) !== null) {
+			// An all-call or a word to one person is no conference: direct talk.
 			appData = { type: "user", id: speakerUserId };
 		} else {
 			appData = { type: "conference", id: store.idOf("channels", a.channelId) };

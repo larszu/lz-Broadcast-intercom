@@ -256,6 +256,8 @@ export interface BeltpackDevice {
   audio: AudioSettings;
   connectedAntennaId?: string;
   lastSeenAt: number;
+  /** A voice the core itself makes (announcements): it talks, never listens, and has no hardware. */
+  virtual?: boolean;
 }
 
 export interface DectAntenna {
@@ -470,6 +472,45 @@ export interface ProgramFeed {
 
 export const FEED_PEER_PREFIX = "feed:";
 
+/**
+ * What another program (an auto director, a show control) may announce over
+ * the intercom. Off until the admin allows a target.
+ */
+export interface AnnouncerSettings {
+  /** The speaker's name, as beltpacks and the monitor show it. */
+  name: string;
+  /** Channels it may talk on. The Emergency channel has its own switch. */
+  channelIds: string[];
+  /** May address one person: all stations of that user. */
+  allowPeople: boolean;
+  allowEmergency: boolean;
+}
+
+/** Id of the speaker behind the announcements. No station may register as it. */
+export const ANNOUNCER_DEVICE_ID = "auto-director";
+
+export const defaultAnnouncer = (): AnnouncerSettings => ({
+  name: "Auto director",
+  channelIds: [],
+  allowPeople: false,
+  allowEmergency: false,
+});
+
+/** `talkChannelId` of a voice that talks to one person instead of a channel. */
+export const DIRECT_TALK_PREFIX = "user:";
+
+/** The person a talk is meant for, or null for a talk on a channel. */
+export const directTalkUserId = (talkChannelId: string): string | null =>
+  talkChannelId.startsWith(DIRECT_TALK_PREFIX) ? talkChannelId.slice(DIRECT_TALK_PREFIX.length) : null;
+
+/** What to call the target of a talk: channel name, person, or ALL CALL. */
+export function talkTargetName(state: Pick<CoreState, "channels" | "users">, talkChannelId: string): string {
+  if (talkChannelId === "all") return "ALL CALL";
+  const userId = directTalkUserId(talkChannelId);
+  if (userId !== null) return state.users[userId]?.name || userId;
+  return state.channels[talkChannelId]?.name || talkChannelId;
+}
+
 export interface CoreState {
   activeConfig: ConfigRef;
   users: Record<string, IntercomUser>;
@@ -491,6 +532,8 @@ export interface CoreState {
   keywordRules?: KeywordRule[];
   /** Live caption feed (optional: older configs lack it). */
   captionFeed?: CaptionFeed;
+  /** Announcements from other programs (optional: older configs lack it). */
+  announcer?: AnnouncerSettings;
   /** Programme feeds (optional: older configs lack it). */
   feeds?: Record<string, ProgramFeed>;
   /**

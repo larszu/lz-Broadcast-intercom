@@ -286,7 +286,7 @@ function WebClientRow({ device, state, api }: {
 
 export function DeviceManager({ state, api }: Props) {
   const { t } = useLang();
-  const devices = Object.values(state.devices);
+  const devices = Object.values(state.devices).filter((d) => !d.virtual);
   const [lanHosts, setLanHosts] = useState<string[]>([]);
   const [selectedHost, setSelectedHost] = useState("");
   const [copied, setCopied] = useState(false);

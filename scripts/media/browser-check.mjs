@@ -7,12 +7,14 @@
  *   - nothing leaves the talker's browser when it is not talking,
  *   - a listener that leaves the channel stops receiving,
  *   - a third browser is the source of a programme feed (camera and
- *     microphone): the beltpack hears it and decodes its picture on demand.
+ *     microphone): the beltpack hears it and decodes its picture on demand,
+ *   - an announcement of another program is heard, with the time it takes.
  *
  * Usage (core running with the built web UI, as for the smoke test):
  *   npm run test:browser            (BASE=http://host:port, CHROME=/path/to/chrome)
  */
 import "../lib/admin-session.mjs";
+import { toneWav } from "../lib/tone-wav.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,6 +74,8 @@ const chrome = spawn(
 		"--use-fake-device-for-media-stream",
 		"--use-fake-ui-for-media-stream",
 		"--autoplay-policy=no-user-gesture-required",
+		// The checks read statistics; nobody has to hear the beeps.
+		"--mute-audio",
 		"--no-first-run",
 		"--no-sandbox",
 		"about:blank",
@@ -236,6 +240,53 @@ try {
 	check("A stops sending when the talk ends", (await a.audioStats()).sent === after.sent);
 
 	check("no listening in after the talk", (await station(a.deviceId)).tapped === false);
+
+	// ── Announcement of another program: a tone, spoken by the core ──
+	// Every stream the beltpack plays is watched for its first sound.
+	await b.evaluate(`(() => {
+		window.firstSound = 0;
+		const context = new AudioContext();
+		const property = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "srcObject");
+		Object.defineProperty(HTMLMediaElement.prototype, "srcObject", { ...property, set(stream) {
+			property.set.call(this, stream);
+			if (!stream || !stream.getAudioTracks().length) return;
+			const processor = context.createScriptProcessor(256, 1, 1);
+			processor.onaudioprocess = (event) => {
+				if (!window.firstSound && event.inputBuffer.getChannelData(0).some((value) => Math.abs(value) > 0.02)) window.firstSound = Date.now();
+			};
+			context.createMediaStreamSource(stream).connect(processor).connect(context.destination);
+			(window.watched ??= []).push(processor);
+		} });
+	})()`);
+	await api("PATCH", "/api/automation/announcer", { channelIds: ["ch3"], allowPeople: true });
+	// A person of its own: what the show's users may hear is not known here.
+	await api("POST", "/api/users", { id: "user-rtccheck", name: "RTC check", role: "admin" });
+	await api("PATCH", `/api/devices/${b.deviceId}/user`, { userId: "user-rtccheck" });
+	ws.send(JSON.stringify({ type: "set_listen", payload: { id: b.deviceId, channelIds: ["ch3"] } }));
+	await sleep(300);
+	const announce = async (target, body) => {
+		await b.evaluate("window.firstSound = 0");
+		const asked = Date.now();
+		const res = await fetch(`${BASE}/api/announce?${target}`, { method: "POST", headers: { "Content-Type": "audio/wav" }, body });
+		if (res.status !== 202) throw new Error(`announcement refused: ${res.status} ${await res.text()}`);
+		return (await until("the announcement at B", () => b.evaluate("window.firstSound"))) - asked;
+	};
+	const cold = await announce("channel=ch3", toneWav(800, 24000));
+	check(`B hears an announcement, the first time after ${cold} ms`, cold < 1000);
+	await sleep(1200);
+	const warm = [];
+	for (let i = 0; i < 5; i += 1) {
+		warm.push(await announce("channel=ch3", toneWav(300, 24000)));
+		await sleep(700);
+	}
+	check(`…and from then on after ${warm.join(", ")} ms`, warm.every((ms) => ms < 500));
+	const toPerson = announce("user=user-rtccheck", toneWav(1500, 48000));
+	const banner = await until("the name on the beltpack", () => b.evaluate(`document.querySelector(".phoneDirectTalk")?.textContent || ""`));
+	check("a word to one person names the speaker on the beltpack", banner === "Auto director talks to you" || banner === "Auto director spricht mit dir", banner);
+	check(`…and is heard, on a new target after ${await toPerson} ms`, true);
+	await until("the banner to go", () => b.evaluate(`!document.querySelector(".phoneDirectTalk")`));
+	await api("PATCH", "/api/automation/announcer", { channelIds: [], allowPeople: false });
+	await api("DELETE", "/api/users/user-rtccheck");
 
 	// ── Programme feed from a browser: camera and microphone ──
 	const created = await api("POST", "/api/feeds", { name: "Check PGM" });

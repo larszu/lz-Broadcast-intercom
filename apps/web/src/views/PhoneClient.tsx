@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CoreState, MediaStatus } from "@broadcast/shared";
+import { DIRECT_TALK_PREFIX, type CoreState, type MediaStatus } from "@broadcast/shared";
 import { useLang, type Strings } from "../i18n";
 import { PttSlider } from "./PttSlider";
 import { useAudioPlayback } from "../hooks/useAudioPlayback";
@@ -128,7 +128,9 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
   const revoked = Boolean(state.revokedDeviceIds?.includes(clientId.current));
   const micTrack = useMemo(() => stream?.getAudioTracks()[0] ?? null, [stream]);
   const [showVideo, setShowVideo] = useState(false);
-  const someoneTalksToMe = Object.values(state.devices).some(
+  const directTalk = myDevice?.userId ? DIRECT_TALK_PREFIX + myDevice.userId : null;
+  const directSpeaker = directTalk ? Object.values(state.devices).find((device) => device.talkChannelId === directTalk) : undefined;
+  const someoneTalksToMe = Boolean(directSpeaker) || Object.values(state.devices).some(
     (device) =>
       device.id !== clientId.current &&
       Boolean(device.talkChannelId) &&
@@ -582,6 +584,13 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
 
       {showVideo && rtc.videoAvailable && (
         <video ref={videoRef} className="phoneFeedVideo" autoPlay muted playsInline />
+      )}
+
+      {directSpeaker && (
+        <div className="phoneBanner phoneDirectTalk" role="status">
+          <span className="tallyDot tallyLive" />
+          {t.talksToYou.replace("{name}", directSpeaker.label)}
+        </div>
       )}
 
       <section className="phoneChannels">
