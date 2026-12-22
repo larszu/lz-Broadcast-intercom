@@ -3,9 +3,8 @@
 //
 // The voice is a station like any other — a device in the state with its own
 // talk rights, seen by monitor and beltpacks, routed by `talkRecipients` and
-// the matrix. Only its sound comes from a WAV file instead of a microphone:
-//   * Opus over WebRTC through the media engine (`openVoice`), and
-//   * PCM over the WebSocket for listeners that cannot receive that.
+// the matrix. Only its sound comes from a WAV file instead of a microphone; it
+// goes out as Opus through the media engine (`openVoice`).
 //
 // One voice says one thing at a time; the rest waits. People come first: while
 // someone talks on the channel a `normal` announcement waits briefly and is
@@ -38,9 +37,6 @@ export const ANNOUNCE_MAX_WAITING = 5;
 export const ANNOUNCE_MAX_WAITING_MS = 15_000;
 /** Longest wait for listeners to open their side before the first word. */
 const LISTENERS_WAIT_MS = 250;
-/** PCM goes out in 60 ms pieces, 100 ms ahead: the browser plays them back to back. */
-const PCM_FRAMES = 3;
-const PCM_LEAD_FRAMES = 5;
 const NAME_MAX = 40;
 
 export class AnnounceError extends Error {
@@ -228,8 +224,6 @@ export interface AnnounceHost {
 	present(deviceId: string): boolean;
 	/** Opens or closes the voice's talk and tells everyone. */
 	talk(talkChannelId: string | undefined): void;
-	/** PCM to the listeners that have no other path; all of them if `opus` is false. */
-	sendPcm(talkChannelId: string, sampleRate: number, pcm: Buffer, opus: boolean): void;
 	/** The announced sentence, for the transcript. */
 	line(talkChannelId: string, text: string): void;
 	event(text: string): void;
@@ -256,8 +250,9 @@ export class Announcer {
 
 	constructor(private readonly host: AnnounceHost) {}
 
-	/** Throws when nothing more may wait. */
+	/** Throws when nobody could hear it, or nothing more may wait. */
 	checkRoom(durationMs = 0): void {
+		if (!this.host.engine() || !opusAvailable()) throw new AnnounceError(503, "The core has no audio right now");
 		const queued = this.waiting.reduce((sum, item) => sum + item.speech.durationMs, 0);
 		if (this.waiting.length >= ANNOUNCE_MAX_WAITING || (queued > 0 && queued + durationMs > ANNOUNCE_MAX_WAITING_MS)) {
 			throw new AnnounceError(429, "Too many announcements are waiting");
@@ -393,29 +388,22 @@ export class Announcer {
 		if (item.text) this.host.line(item.talkChannelId, item.text);
 
 		const voice = await this.openVoice();
-		const encoder = voice ? new OpusSpeechEncoder(sampleRate) : null;
+		const engine = this.host.engine();
+		if (!voice || !engine) return this.finish(item, "the core has no audio");
+		const encoder = new OpusSpeechEncoder(sampleRate);
 		try {
-			const engine = this.host.engine();
-			if (voice && engine) {
-				await engine.sync();
-				const until = performance.now() + LISTENERS_WAIT_MS;
-				while (!item.stopped && !engine.allListening(ANNOUNCER_DEVICE_ID) && performance.now() < until) await sleep(5);
-			}
+			await engine.sync();
+			const until = performance.now() + LISTENERS_WAIT_MS;
+			while (!item.stopped && !engine.allListening(ANNOUNCER_DEVICE_ID) && performance.now() < until) await sleep(5);
 
 			const frameBytes = ((sampleRate * OPUS_FRAME_MS) / 1000) * 2;
 			const frames = Math.ceil(pcm.length / frameBytes);
 			const start = performance.now();
 			this.resumeRtpClock(start);
 			let sent = 0;
-			let sentPcm = 0;
 			while (!item.stopped && sent < frames) {
 				const due = Math.floor((performance.now() - start) / OPUS_FRAME_MS) + 1;
-				for (; sentPcm < frames && sentPcm < due + PCM_LEAD_FRAMES; sentPcm += PCM_FRAMES) {
-					const piece = pcm.subarray(sentPcm * frameBytes, (sentPcm + PCM_FRAMES) * frameBytes);
-					this.host.sendPcm(item.talkChannelId, sampleRate, piece, voice !== null);
-				}
 				for (; sent < frames && sent < due; sent += 1) {
-					if (!voice || !encoder) continue;
 					let frame = pcm.subarray(sent * frameBytes, (sent + 1) * frameBytes);
 					if (frame.length < frameBytes) frame = Buffer.concat([frame, Buffer.alloc(frameBytes - frame.length)]);
 					voice.send(this.packet(voice, encoder.encode(frame), sent === 0));
@@ -423,7 +411,7 @@ export class Announcer {
 				await sleep(Math.max(1, start + sent * OPUS_FRAME_MS - performance.now()));
 			}
 		} finally {
-			encoder?.close();
+			encoder.close();
 		}
 		this.finish(item);
 	}

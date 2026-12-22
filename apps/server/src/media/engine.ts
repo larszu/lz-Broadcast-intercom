@@ -44,6 +44,8 @@ export interface MediaEngineOptions {
 		onEnd(deviceId: string): void;
 	};
 	log?(text: string): void;
+	/** The worker process ended by itself; this engine is of no use any more. */
+	onDied?(): void;
 }
 
 interface Peer {
@@ -478,11 +480,6 @@ export class MediaEngine {
 		});
 	}
 
-	/** Whether the station can receive over WebRTC. The others need the PCM fallback. */
-	canReceive(deviceId: string): boolean {
-		return Boolean(this.peers.get(deviceId)?.recv);
-	}
-
 	/** Everything this station has been told it may hear or see right now. */
 	announcedTo(deviceId: string): Array<{ producerId: string; fromDeviceId: string; channelId: string; kind: MediaKind }> {
 		const result = [];
@@ -511,7 +508,7 @@ function describe(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/** Starts mediasoup, or says why the core stays on PCM over WebSocket. Never throws. */
+/** Starts mediasoup, or says why the core has no audio. Never throws. */
 export async function startMediaEngine(
 	opts: MediaEngineOptions,
 ): Promise<{ engine: MediaEngine | null; status: MediaStatus }> {
@@ -519,7 +516,7 @@ export async function startMediaEngine(
 	try {
 		mediasoup = await import("mediasoup");
 	} catch (error) {
-		return { engine: null, status: { engine: "ws-pcm", reason: `mediasoup is not installed (${describe(error)})` } };
+		return { engine: null, status: { engine: "none", reason: `mediasoup is not installed (${describe(error)})` } };
 	}
 	let worker: ms.Worker | undefined;
 	try {
@@ -537,10 +534,10 @@ export async function startMediaEngine(
 		const webRtcServer = await worker.createWebRtcServer({ listenInfos });
 		const router = await worker.createRouter({ mediaCodecs: ROUTER_CODECS.map((codec) => ({ ...codec })) });
 		const engine = new MediaEngine(worker, router, webRtcServer, opts);
-		worker.on("died", () => opts.log?.("mediasoup worker died — audio falls back to PCM over WebSocket after a restart"));
+		worker.on("died", () => opts.onDied?.());
 		return { engine, status: { engine: "mediasoup", port: opts.port, addresses } };
 	} catch (error) {
 		worker?.close();
-		return { engine: null, status: { engine: "ws-pcm", reason: `mediasoup did not start (${describe(error)})` } };
+		return { engine: null, status: { engine: "none", reason: `mediasoup did not start (${describe(error)})` } };
 	}
 }

@@ -124,8 +124,6 @@ input:focus, select:focus, textarea:focus {
 /* Der Punkt macht sichtbar, welcher der EINE primaere Knopf ist (ADR-007). */
 .btnAccent::before { content: ""; width: 6px; height: 6px; background: var(--signal); flex: none; }
 .btnAccent:hover { background: var(--accent2); }
-.btnDanger { background: rgba(224,82,96,0.12); border-color: var(--danger); color: var(--danger); }
-.btnDanger:hover { background: rgba(224,82,96,0.22); }
 .btnGhost { background: transparent; border-color: transparent; color: var(--text2); }
 .btnGhost:hover { background: var(--bg3); color: var(--text); border-color: var(--border); }
 .btnHelp, .topBarBtnIcon {
@@ -383,17 +381,12 @@ input[type="range"]:disabled {
 .evtype-config     { background: #1a3a2a; color: #80d0a0; }
 .evtype-transcript { background: #2a1a3a; color: #c080f0; }
 
-/* ── SOFTCLIENT ─────────────────────────────────────────── */
-.softclientPanel { max-width: 900px; padding: 0 16px 16px; }
-.softclientHeader { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; padding-top: 20px; }
-.softclientHeader h2 { margin-bottom: 0; }
-.clientIdBadge { font-size: 11px; color: var(--text2); background: var(--bg3); padding: 2px 8px; border-radius: 0; }
+/* ── AUDIO SETTINGS ─────────────────────────────────────── */
 .softSection { margin-bottom: 16px; padding: 16px; background: var(--bg2); border-radius: 0; border: 1px solid var(--border); }
 .aboutLogo { display: block; width: 160px; height: auto; margin-bottom: 24px; }
 .aboutLine { margin: 0 0 4px; color: var(--text); }
 .aboutLine.muted { color: var(--text2); }
 .softSection h3 { margin: 0 0 12px; font-size: 0.75rem; color: var(--text2); text-transform: uppercase; letter-spacing: 0.07em; font-weight: 600; }
-.softAudioRow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .micMeter { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 160px; }
 .meterTrack { flex: 1; height: 8px; background: var(--bg4); border-radius: 0; overflow: hidden; }
 .meterFill { height: 100%; background: var(--success); border-radius: 0; transition: width 80ms; }
@@ -405,38 +398,9 @@ input[type="range"]:disabled {
 .settingsRow label { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
 .settingsRow label select { margin-left: 4px; }
 .settingsRow label input[type="range"] { width: 100px; }
-.checkLabel { cursor: pointer; }
 .softHint { font-size: 11px; color: var(--text2); margin: 4px 0 0; }
-.softChHeader { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.softChHeader h3 { margin: 0; }
-.softChActions { display: flex; gap: 8px; }
-.btnPage { background: #0e2a3a; border-color: #1a4a6a; color: #7ec8e3; padding: 5px 12px; border-radius: 0; font-size: 12px; }
-.btnPage:hover { background: #1a3a4a; }
-.btnRelease { background: #2a0e0e; border-color: #6a1a1a; color: var(--danger); padding: 5px 12px; border-radius: 0; font-size: 12px; }
-.btnRelease:hover { background: #3a1a1a; }
-.channelStrips { display: flex; flex-direction: column; gap: 4px; }
-.channelStrip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; background: var(--bg3); border-radius: 0; border: 1px solid var(--border); cursor: pointer; transition: background 350ms; }
-.channelStrip:hover { background: var(--bg4); }
-.channelStrip.stripActive { background: #1a2230; border-color: var(--accent); }
-.channelStrip.stripTalking { background: #250e0e; border-color: #7a2a2a; animation: stripPulse 1s infinite; }
-.channelStrip.stripAlert { animation: alertFlash 0.5s infinite; }
-@keyframes stripPulse { 0%,100% { border-color: #7a2a2a; } 50% { border-color: var(--danger); } }
-@keyframes alertFlash { 0%,100% { background: var(--bg3); } 50% { background: #2a2a0a; border-color: var(--warning); } }
-.stripIndex { font-size: 10px; color: var(--text3); min-width: 14px; text-align: center; }
-.stripName { font-weight: 600; min-width: 80px; font-size: 13px; }
-.liveInfo { font-size: 11px; color: #ff8888; }
 .tallyDot { width: 8px; height: 8px; border-radius: 0; background: var(--bg4); border: 1px solid var(--border); transition: background 200ms; flex-shrink: 0; }
 .tallyDot.tallyLive { background: var(--danger); border-color: #ff4444; box-shadow: none; }
-.pttBtn { padding: 7px 14px; font-size: 12px; border-width: 1px; border-radius: 0; -webkit-user-select: none; user-select: none; white-space: nowrap; }
-.pttBtn.pttActive { background: var(--danger); border-color: #ff4444; color: #fff; font-weight: 700; }
-.listenToggle { display: flex; align-items: center; gap: 5px; font-size: 11px; cursor: pointer; white-space: nowrap; color: var(--text2); }
-.chVolLabel { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text2); }
-.chVolLabel input[type="range"] { width: 80px; }
-.callAlert { font-size: 11px; font-weight: bold; color: var(--warning); background: #2a2200; padding: 2px 8px; border-radius: 0; white-space: nowrap; animation: alertFlash 0.5s infinite; }
-.transcriptLog { display: flex; flex-direction: column; gap: 5px; max-height: 200px; overflow-y: auto; }
-.transcriptItem { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; background: var(--bg3); border: 1px solid var(--border); border-radius: 0; padding: 7px 10px; }
-.transcriptTime { color: var(--text2); min-width: 68px; font-size: 11px; flex-shrink: 0; }
-.vstPathLabel { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text2); margin-top: 8px; }
 
 /* ── TRANSCRIPTS ───────────────────────────────────────── */
 .transcriptPanel { max-width: 100%; }
@@ -575,7 +539,6 @@ input[type="range"]:disabled {
   .configTab { padding: 7px 12px; font-size: 12px; }
   .configTabBar { padding: 8px 10px 0; overflow-x: auto; }
   .viewPanel { padding: 12px 14px; }
-  .softclientPanel { padding: 0 10px 10px; }
   .saveAsBar { flex-wrap: wrap; }
   .saveAsBar input { min-width: 0; flex: 1; }
 }

@@ -847,13 +847,6 @@ function sendToDevices(deviceIds: Iterable<string>, message: ServerMessage): voi
 	});
 }
 
-function relayAudioChunk(senderDeviceId: string, channelId: string, sampleRate: number, audio: string): void {
-	sendToDevices(talkRecipients(state, senderDeviceId, channelId), {
-		type: "audio_chunk",
-		payload: { fromDeviceId: senderDeviceId, channelId, sampleRate, audio },
-	});
-}
-
 /** Devices whose media notifications do not travel over the core's WebSocket. */
 const mediaNotifiers = new Map<string, (message: ServerMessage) => void>();
 
@@ -863,9 +856,9 @@ function notifyMedia(deviceId: string, message: ServerMessage): void {
 	else sendToDevices([deviceId], message);
 }
 
-// Opus over WebRTC (mediasoup) when available, otherwise PCM over this WebSocket.
+// Opus over WebRTC (mediasoup): the only audio path.
 let mediaEngine: MediaEngine | null = null;
-let mediaStatus: MediaStatus = { engine: "ws-pcm", reason: "not started yet" };
+let mediaStatus: MediaStatus = { engine: "none", reason: "not started yet" };
 
 let voskWarningEmitted = false;
 const transcriptLog = new TranscriptLog();
@@ -964,62 +957,27 @@ function transcribePcm(device: BeltpackDevice, channelId: string, sampleRate: nu
 	}
 }
 
-function handleTranscriptionAudio(payload: Extract<ClientMessage, { type: "transcribe_audio" }>["payload"]): void {
-	const device = ensureDevice(payload.id);
-	if (!device) {
-		console.error(`[Transcription] Device not found: ${payload.id} (known devices: ${Object.keys(state.devices).join(", ")})`);
-		return;
-	}
-
-	// Relay audio to all devices currently listening on this channel (independent of Vosk)
-	if (device.talkChannelId === payload.channelId || device.talkChannelId === "all") {
-		relayAudioChunk(payload.id, payload.channelId, payload.sampleRate || 16000, payload.audio);
-	}
-
-	if (!transcriptionWanted(device, payload.channelId)) {
-		return;
-	}
-	transcribePcm(device, payload.channelId, payload.sampleRate || 16000, Buffer.from(payload.audio, "base64"));
-}
-
 // ── Listening in on the WebRTC path ──────────────────────────────────────────
-// A station that talks over WebRTC sends Opus, not the PCM the recognizer and
-// the PCM-only listeners need. The core consumes it itself and decodes.
+// A station sends Opus, not the PCM the recognizer needs. The core consumes it
+// itself and decodes.
 const opusDecoders = new OpusDecoders();
-
-/** Recipients that are connected but cannot receive over WebRTC. */
-function pcmOnlyRecipients(senderDeviceId: string, channelId: string): string[] {
-	const connected = new Set(wsDeviceMap.values());
-	return talkRecipients(state, senderDeviceId, channelId).filter(
-		(id) => connected.has(id) && !mediaEngine?.canReceive(id),
-	);
-}
 
 function tapWanted(deviceId: string): boolean {
 	const device = ensureDevice(deviceId);
 	const channelId = device?.talkChannelId;
-	// The announcing voice needs no ear: its sentence and its PCM are known.
+	// The announcing voice needs no ear: its sentence is known.
 	if (!device || device.virtual || !channelId || !opusDecoders.available) return false;
-	return transcriptionWanted(device, channelId) || pcmOnlyRecipients(deviceId, channelId).length > 0;
+	return transcriptionWanted(device, channelId);
 }
 
 function handleTappedRtp(deviceId: string, packet: Buffer): void {
 	const device = ensureDevice(deviceId);
 	const channelId = device?.talkChannelId;
-	if (!device || !channelId) return;
+	if (!device || !channelId || !transcriptionWanted(device, channelId)) return;
 	const pcm = opusDecoders.decodeRtp(deviceId, packet);
 	if (!pcm || pcm.length === 0) return;
-	const fallback = pcmOnlyRecipients(deviceId, channelId);
-	if (fallback.length > 0) {
-		sendToDevices(fallback, {
-			type: "audio_chunk",
-			payload: { fromDeviceId: deviceId, channelId, sampleRate: TAP_SAMPLE_RATE, audio: pcm.toString("base64") },
-		});
-	}
-	if (transcriptionWanted(device, channelId)) {
-		tappedChannel.set(deviceId, channelId);
-		transcribePcm(device, channelId, TAP_SAMPLE_RATE, pcm);
-	}
+	tappedChannel.set(deviceId, channelId);
+	transcribePcm(device, channelId, TAP_SAMPLE_RATE, pcm);
 }
 
 /** deviceId -> channel whose recognizer still holds an unfinished line */
@@ -1220,10 +1178,6 @@ function handleMessage(message: ClientMessage): void {
 			emitEvent("assign", `${device.label} transcription -> ${device.transcriptionChannelIds.join(", ") || "NONE"}`);
 			break;
 		}
-		case "transcribe_audio": {
-			handleTranscriptionAudio(message.payload);
-			break;
-		}
 		case "set_user": {
 			const device = ensureDevice(message.payload.id);
 			if (!device) {
@@ -1417,14 +1371,6 @@ announcer = new Announcer({
 		device.talkChannelId = talkChannelId;
 		if (talkChannelId) device.lastSeenAt = now();
 		routeTalkEvent(device.id, talkChannelId);
-	},
-	sendPcm: (channelId, sampleRate, pcm, opus) => {
-		const to = opus ? pcmOnlyRecipients(ANNOUNCER_DEVICE_ID, channelId) : talkRecipients(state, ANNOUNCER_DEVICE_ID, channelId);
-		if (to.length === 0) return;
-		sendToDevices(to, {
-			type: "audio_chunk",
-			payload: { fromDeviceId: ANNOUNCER_DEVICE_ID, channelId, sampleRate, audio: pcm.toString("base64") },
-		});
 	},
 	line: (channelId, text) => {
 		const device = ensureDevice(ANNOUNCER_DEVICE_ID);
@@ -2520,6 +2466,43 @@ setInterval(() => {
 	if (pruneTranscript()) broadcastState();
 }, 60_000).unref();
 
+function setMediaStatus(status: MediaStatus): void {
+	mediaStatus = status;
+	emit({ type: "media_status", payload: status });
+	emitEvent(
+		"system",
+		status.engine === "mediasoup"
+			? `Audio: Opus over WebRTC on port ${status.port} (UDP and TCP)`
+			: `No audio: ${status.reason}`,
+	);
+}
+
+/**
+ * Starts the media engine, again when its worker dies: there is no other audio
+ * path. The beltpacks set up their side anew when they see the status change.
+ */
+async function startAudio(): Promise<void> {
+	const started = await startMediaEngine({
+		listenIps: ["127.0.0.1", ...getLanHosts()],
+		announcedAddress: process.env.MEDIA_ANNOUNCED_IP || undefined,
+		port: MEDIA_PORT,
+		talkOf: (peerId) => (peerId.startsWith(FEED_PEER_PREFIX) ? feedTalk(peerId) : activeTalk(state, peerId)),
+		mayProduceVideo: (peerId) => peerId.startsWith(FEED_PEER_PREFIX),
+		ingestPorts: { min: INGEST_MIN, max: INGEST_MAX },
+		notify: notifyMedia,
+		tap: { wanted: tapWanted, onRtp: handleTappedRtp, onEnd: handleTapEnd },
+		log: (text) => emitEvent("system", text),
+		onDied: () => {
+			mediaEngine = null;
+			setMediaStatus({ engine: "none", reason: "the media worker stopped, starting it again" });
+			setTimeout(() => void startAudio(), 1000);
+		},
+	});
+	mediaEngine = started.engine;
+	setMediaStatus(started.status);
+	announcer?.prepare();
+}
+
 function startMockEnvironment(): void {
 	handleMessage({
 		type: "register_antenna",
@@ -2689,29 +2672,10 @@ initializeState()
 					process.exit(code);
 				});
 			}
-			const started = await startMediaEngine({
-				listenIps: ["127.0.0.1", ...getLanHosts()],
-				announcedAddress: process.env.MEDIA_ANNOUNCED_IP || undefined,
-				port: MEDIA_PORT,
-				talkOf: (peerId) => (peerId.startsWith(FEED_PEER_PREFIX) ? feedTalk(peerId) : activeTalk(state, peerId)),
-				mayProduceVideo: (peerId) => peerId.startsWith(FEED_PEER_PREFIX),
-				ingestPorts: { min: INGEST_MIN, max: INGEST_MAX },
-				notify: notifyMedia,
-				tap: { wanted: tapWanted, onRtp: handleTappedRtp, onEnd: handleTapEnd },
-				log: (text) => emitEvent("system", text),
-			});
-			mediaEngine = started.engine;
-			mediaStatus = started.status;
-			announcer?.prepare();
+			await startAudio();
 		} else {
-			mediaStatus = { engine: "ws-pcm", reason: "switched off (INTERCOM_MEDIA=0)" };
+			setMediaStatus({ engine: "none", reason: "switched off (INTERCOM_MEDIA=0)" });
 		}
-		emitEvent(
-			"system",
-			mediaStatus.engine === "mediasoup"
-				? `Audio: Opus over WebRTC on port ${mediaStatus.port} (UDP and TCP)`
-				: `Audio: PCM over WebSocket — ${mediaStatus.reason}`,
-		);
 		// SPA-Fallback: eine GET-Anfrage, die weder API noch WS noch eine
 		// vorhandene statische Datei ist, bekommt index.html. Muss NACH allen
 		// /api-Routen registriert werden, sonst verschluckt sie diese — deshalb

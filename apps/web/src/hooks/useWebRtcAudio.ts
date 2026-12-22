@@ -37,12 +37,19 @@ interface Heard {
   channelId: string;
 }
 
+const NO_PATH = "WebRTC";
+/** How long until a failed audio connection is set up again. */
+const RETRY_MS = 5000;
+
 type Announcement = Extract<MediaMessage, { type: "media_producer" }>["payload"];
 
 export function useWebRtcAudio(o: Options) {
   const [receiving, setReceiving] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  // Why this station has no audio connection at all; it is tried again.
+  const [pathError, setPathError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [videoAvailable, setVideoAvailable] = useState(false);
   const [videoStream, setVideoStream] = useState<MediaStream | null>(null);
   const syncVideoRef = useRef<(() => void) | null>(null);
@@ -52,6 +59,18 @@ export function useWebRtcAudio(o: Options) {
   const heardRef = useRef(new Map<string, Heard>());
   const optionsRef = useRef(o);
   optionsRef.current = o;
+
+  // A blocked port shows only here: the signalling runs over the WebSocket.
+  const watchPath = (transport: msc.Transport) =>
+    transport.on("connectionstatechange", (state) => {
+      if (state === "failed") setPathError(NO_PATH);
+      else if (state === "connected") setPathError("");
+    });
+  useEffect(() => {
+    if (!pathError) return;
+    const timer = setInterval(() => setAttempt((n) => n + 1), RETRY_MS);
+    return () => clearInterval(timer);
+  }, [pathError]);
 
   const engineOn = o.mediaStatus?.engine === "mediasoup";
   const { session, sendWs, setMediaHandler } = o;
@@ -69,7 +88,7 @@ export function useWebRtcAudio(o: Options) {
 
     const request = (method: string, data?: unknown) =>
       new Promise<any>((resolve, reject) => {
-        const requestId = `${session}-${(counter += 1)}`;
+        const requestId = `${session}-${attempt}-${(counter += 1)}`;
         pending.set(requestId, { resolve, reject });
         sendWs({ type: "media_request", payload: { requestId, method, data } });
       });
@@ -166,18 +185,22 @@ export function useWebRtcAudio(o: Options) {
       transport.on("connect", ({ dtlsParameters }, done, fail) => {
         request("connect_transport", { transportId: transport.id, dtlsParameters }).then(() => done(), fail);
       });
+      watchPath(transport);
       recv = transport;
       loaded = next;
       setDevice(next);
       setReceiving(true);
       setError("");
+      setPathError((reason) => (reason === NO_PATH ? reason : ""));
       for (const a of [...waiting.values()]) {
         waiting.delete(a.producerId);
         await hear(a);
       }
       await syncVideo();
     })().catch((e) => {
-      if (!stopped) setError(String(e?.message || e));
+      if (stopped) return;
+      if (loaded) setError(String(e?.message || e));
+      else setPathError(String(e?.message || e));
     });
 
     return () => {
@@ -195,7 +218,7 @@ export function useWebRtcAudio(o: Options) {
       setDevice(null);
       setReceiving(false);
     };
-  }, [session, engineOn, sendWs, setMediaHandler]);
+  }, [session, engineOn, sendWs, setMediaHandler, attempt]);
 
   // The send side: only with a microphone.
   const { micTrack, videoTrack = null, programSound = false } = o;
@@ -209,6 +232,7 @@ export function useWebRtcAudio(o: Options) {
       if (stopped) return;
       transport = device.createSendTransport(params);
       const t = transport;
+      watchPath(t);
       t.on("connect", ({ dtlsParameters }, done, fail) => {
         request("connect_transport", { transportId: t.id, dtlsParameters }).then(() => done(), fail);
       });
@@ -219,7 +243,7 @@ export function useWebRtcAudio(o: Options) {
         track: micTrack,
         stopTracks: false,
         // Paused means no RTP at all, not silence frames — and the track stays
-        // enabled, because the level meter and the PCM fallback read it too.
+        // enabled, because the level meter reads it too.
         disableTrackOnPause: false,
         zeroRtpOnPause: true,
         codecOptions: programSound
@@ -236,7 +260,7 @@ export function useWebRtcAudio(o: Options) {
       producerRef.current = producer;
       setSending(true);
     })().catch((e) => {
-      if (!stopped) setError(String(e?.message || e));
+      if (!stopped) setPathError(String(e?.message || e));
     });
     return () => {
       stopped = true;
@@ -265,5 +289,5 @@ export function useWebRtcAudio(o: Options) {
     });
   });
 
-  return { receiving, sending, error, videoAvailable, videoStream };
+  return { receiving, sending, error, pathError, videoAvailable, videoStream };
 }

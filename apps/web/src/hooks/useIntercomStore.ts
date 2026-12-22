@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CoreState, MediaStatus, ServerMessage } from "@broadcast/shared";
 
-export type AudioChunkPayload = Extract<ServerMessage, { type: "audio_chunk" }>["payload"];
 export type MediaMessage = Extract<ServerMessage, { type: "media_response" | "media_producer" | "media_producer_closed" }>;
 
 const emptyState: CoreState = {
@@ -34,7 +33,6 @@ export function useIntercomStore() {
   const [mediaStatus, setMediaStatus] = useState<MediaStatus | null>(null);
   const mediaHandlerRef = useRef<((m: MediaMessage) => void) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const audioChunkHandlerRef = useRef<((p: AudioChunkPayload) => void) | null>(null);
 
   const sendWs = useCallback((message: unknown) => {
     const ws = wsRef.current;
@@ -42,13 +40,6 @@ export function useIntercomStore() {
       ws.send(JSON.stringify(message));
     }
   }, []);
-
-  const setAudioChunkHandler = useCallback(
-    (fn: ((p: AudioChunkPayload) => void) | null) => {
-      audioChunkHandlerRef.current = fn;
-    },
-    [],
-  );
 
   const setMediaHandler = useCallback((fn: ((m: MediaMessage) => void) | null) => {
     mediaHandlerRef.current = fn;
@@ -98,9 +89,6 @@ export function useIntercomStore() {
         if (msg.type === "state") {
           setState(msg.payload as CoreState);
         }
-        if (msg.type === "audio_chunk") {
-          audioChunkHandlerRef.current?.(msg.payload);
-        }
         if (msg.type === "media_status") {
           setMediaStatus(msg.payload);
         }
@@ -117,5 +105,5 @@ export function useIntercomStore() {
     };
   }, []);
 
-  return { state, setState, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler };
+  return { state, setState, connected, connection, mediaStatus, sendWs, api, setMediaHandler };
 }

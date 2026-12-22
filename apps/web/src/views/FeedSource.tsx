@@ -83,7 +83,7 @@ export function FeedSource({ feedId, state, sendWs, connection, mediaStatus, set
             <video ref={previewRef} className="feedSourcePreview" autoPlay muted playsInline />
           </>
         )}
-        {(failure || rtc.error) && <div className="phoneBanner statusWarn">{failure || rtc.error}</div>}
+        {(failure || rtc.pathError || rtc.error) && <div className="phoneBanner statusWarn">{failure || rtc.pathError || rtc.error}</div>}
       </div>
     </div>
   );

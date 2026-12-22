@@ -1,5 +1,5 @@
 ﻿import { useMemo, useState } from "react";
-import { talkTargetName, type CoreState, type EventItem, type BeltpackDevice } from "@broadcast/shared";
+import { talkTargetName, type CoreState, type EventItem, type BeltpackDevice, type MediaStatus } from "@broadcast/shared";
 import { TranscriptView } from "./TranscriptView";
 import { useLang } from "../i18n";
 
@@ -7,6 +7,7 @@ import { useLang } from "../i18n";
 interface Props {
   state: CoreState;
   events: EventItem[];
+  mediaStatus: MediaStatus | null;
   api: <T = unknown>(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown) => Promise<T>;
   onSwitchToSetup?: () => void;
 }
@@ -25,7 +26,7 @@ function BatteryBar({ pct, charging }: { pct: number; charging?: boolean }) {
   );
 }
 
-export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
+export function MonitorView({ state, events, mediaStatus, api, onSwitchToSetup }: Props) {
   const { t } = useLang();
   const [rightTab, setRightTab] = useState<RightTab>("devices");
   const devices = useMemo(() => Object.values(state.devices) as BeltpackDevice[], [state.devices]);
@@ -44,6 +45,9 @@ export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
           <span className="monitorStat talking">
             🎙 {talkingCount} {t.dashTalking}
           </span>
+        )}
+        {mediaStatus?.engine === "none" && (
+          <span className="monitorStat statusWarn" role="alert">{t.noAudioCore.replace("{reason}", mediaStatus.reason)}</span>
         )}
 
       </div>

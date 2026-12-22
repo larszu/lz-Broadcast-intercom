@@ -23,7 +23,7 @@ export default function App() {
 }
 
 function Console() {
-  const { state, setState, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
+  const { state, setState, connected, connection, mediaStatus, sendWs, api, setMediaHandler } = useIntercomStore();
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
   const isClientMode = searchParams.get("mode") === "client"
@@ -93,7 +93,7 @@ function Console() {
   }
 
   if (isClientMode) {
-    return <PhoneClient state={state} sendWs={sendWs} connected={connected} setAudioChunkHandler={setAudioChunkHandler} connection={connection} mediaStatus={mediaStatus} setMediaHandler={setMediaHandler} />;
+    return <PhoneClient state={state} sendWs={sendWs} connected={connected} connection={connection} mediaStatus={mediaStatus} setMediaHandler={setMediaHandler} />;
   }
 
   if (showStart) {
@@ -157,6 +157,7 @@ function Console() {
             state={state}
             events={state.events}
             api={api}
+            mediaStatus={mediaStatus}
           />
         )}
         {page === "setup" && (

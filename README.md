@@ -42,7 +42,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Live captions** (Setup → Automation) — every transcript line of all or chosen channels goes out immediately as one **OSC** message, by default `/lzvm/caption s:text` to [LZ Vision Mixer](https://github.com/larszu/lz-vision-mixer) (`127.0.0.1:4210`), which shows it in its captions graphic; optionally as "Speaker: text" and with a layer number as a second `i` argument; at most 10 lines per second, a *Test* button sends a sample caption. Stored in the show config; REST `GET`/`PATCH /api/automation/captions`, `POST /api/automation/captions/test`
 - **Announcements** (Setup → Automation) — another program, such as the auto director of LZ Camera Bridge, speaks short WAV sentences into a channel or to one person. The voice is a station with a name, talk rights and matrix like any other, off until the admin allows a target; people who talk come first. See [Announcements](#announcements-from-another-program)
 - **Plugin Bridge** — optional VST/audio plugin integration via WebSocket
-- **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. Optional like Vosk — without it the core stays on PCM over WebSocket; `GET /api/media/status` says which path is active. The core listens in on a talking station itself (Opus decoded to 16 kHz PCM), so **transcription, keyword rules and live captions** follow what is actually said on the channel, a line ends when the talk ends, and listeners that cannot receive WebRTC still get the audio as PCM. The **browser beltpack** talks and listens this way: the microphone is sent as Opus only while the station talks (no RTP leaves the browser otherwise), also when a Companion key opens the talk; if WebRTC cannot be set up it keeps working over PCM. After a reconnect the beltpack registers again by itself. The **desktop app** (Electron 45, Node 24) carries the engine's worker for Windows x64 and for both macOS architectures; the release run starts the packaged app and fails if it comes up without it
+- **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. It is the only audio path: without it the core has no sound and says so in the monitor, on every beltpack and in `GET /api/media/status`. If its worker stops, the core starts it again and the beltpacks reconnect their audio by themselves. The core listens in on a talking station itself (Opus decoded to 16 kHz PCM), so **transcription, keyword rules and live captions** follow what is actually said on the channel, and a line ends when the talk ends. The **browser beltpack** talks and listens this way: the microphone is sent as Opus only while the station talks (no RTP leaves the browser otherwise), also when a Companion key opens the talk; if the connection cannot be made it says so, names the port and tries again. After a reconnect the beltpack registers again by itself. The **desktop app** (Electron 45, Node 24) carries the engine's worker for Windows x64 and for both macOS architectures; the release run starts the packaged app and fails if it comes up without it
 - **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
@@ -322,9 +322,9 @@ curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4001/api/announc
 | 404 | unknown target; for `DELETE`: neither waiting nor running |
 | 409 | the Emergency channel needs its own permission |
 | 413 / 429 | too long or too large / too much waiting |
+| 503 | the core has no audio right now |
 
-Listeners get it as Opus over WebRTC or, where that is not possible, as PCM over
-the WebSocket. If a listener has to open its receiving side first, the voice
+Listeners get it as Opus over WebRTC. If a listener has to open its receiving side first, the voice
 waits for it (up to 250 ms), so that the first word is not lost. `npm run
 test:browser` prints the time from the request to the first sound in the
 browser; on one machine that is 30 to 70 ms.
@@ -538,7 +538,6 @@ pushes `state` / `event` messages on every change.
 | `set_user` | `{ id, userId? }` |
 | `direct_call` | `{ fromDeviceId, toUserId }` |
 | `direct_call_end` | `{ tempChannelId }` |
-| `transcribe_audio` | `{ id, channelId, sampleRate, audio }` |
 | `media_request` | `{ requestId, method, data? }` — WebRTC signalling for the station this socket registered as. Methods: `capabilities`, `create_transport { direction: "send" \| "recv" }`, `connect_transport { transportId, dtlsParameters }`, `produce { kind: "audio", rtpParameters }` (created paused; the core resumes it while the station talks; `video` only for a feed source), `consume { producerId, rtpCapabilities }` (refused unless the station is a recipient right now), `resume_consumer { consumerId }`, `close_consumer { producerId }` |
 | `register_feed_source` | `{ feedId }` — this socket is the browser source of a feed |
 
@@ -548,10 +547,9 @@ pushes `state` / `event` messages on every change.
 |---|---|
 | `state` | Full `CoreState` |
 | `event` | `EventItem` |
-| `audio_chunk` | `{ fromDeviceId, channelId, sampleRate, audio }` |
 | `temp_channel_opened` | `TemporaryChannel` |
 | `temp_channel_closed` | `{ tempChannelId }` |
-| `media_status` | `{ engine: "mediasoup", port, addresses }` or `{ engine: "ws-pcm", reason }` — once after connecting |
+| `media_status` | `{ engine: "mediasoup", port, addresses }` or `{ engine: "none", reason }` — after connecting and on every change |
 | `media_response` | `{ requestId, ok, data?, error? }` |
 | `media_producer` | `{ producerId, fromDeviceId, channelId, kind }` — a station this device may hear is talking |
 | `media_producer_closed` | `{ producerId }` — gone, or this device may no longer hear it |
@@ -580,7 +578,7 @@ sign-in itself, the talktome login, and — with the control key —
 | PATCH | `/api/devices/:id/audio` | Update device audio settings |
 | PATCH | `/api/devices/:id/user` | Assign device to user |
 | GET | `/api/sessions` | Active WebSocket sessions |
-| GET | `/api/media/status` | Active audio path (`mediasoup` or `ws-pcm` with the reason) and the stations with media |
+| GET | `/api/media/status` | Whether the core has audio (`mediasoup`, or `none` with the reason) and the stations with media |
 | GET | `/api/admin/status` | `{ configured, loggedIn, … }` |
 | POST | `/api/admin/setup` \| `/login` \| `/logout` | Set the first password `{ password }` (only while none is set) / sign in / sign out |
 | PUT | `/api/admin/password` | Change it `{ current, next }`; every session ends |
@@ -656,7 +654,7 @@ from its `.bak` copy with the one after.
 | `INTERCOM_NAME` | `LZ Intercom (<hostname>)` | Name in the mDNS announcement |
 | `MEDIA_PORT` | `PORT + 1` (`4002`) | The one port for all WebRTC media, UDP and TCP — open it in the firewall |
 | `MEDIA_ANNOUNCED_IP` | – | Only behind NAT: the address clients reach the media port at. Unset, the core binds every LAN address it finds at start |
-| `INTERCOM_MEDIA` | – | Set to `0` to keep the core on PCM over WebSocket |
+| `INTERCOM_MEDIA` | – | Set to `0` to run the core without audio |
 | `MEDIA_INGEST_PORTS` | `40100-40199` | UDP port range for feeds that arrive as plain RTP |
 | `INTERCOM_DATA_DIR` | `data/` next to the built server | Base dir for `configs/` + `models/`; the desktop app points this at the OS user-data dir |
 | `WEB_DIST` | `apps/web/dist` next to the built server | When present, the core serves the built web UI from here (same origin as the API); unset in dev, where Vite serves it |
