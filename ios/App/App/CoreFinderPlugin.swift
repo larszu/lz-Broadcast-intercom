@@ -76,6 +76,7 @@ public class CoreFinderPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrowserDel
 
     /// Ohne Netz oder Erlaubnis: der naechste `search` versucht es neu.
     public func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+        CAPLog.print("[lzi-suche] keine Suche moeglich:", errorDict)
         end()
     }
 

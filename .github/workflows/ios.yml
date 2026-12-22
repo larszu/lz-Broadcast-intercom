@@ -140,6 +140,18 @@ jobs:
           done
           cat "$RUNNER_TEMP/kern.log"; exit 1
 
+      # Auf dem Runner kam die Anmeldung des Kerns am 2026-12-22 nicht im
+      # Simulator an, auf einem Mac am selben Stand schon. Die Suche der App
+      # prueft dieser Lauf deshalb gegen eine Anmeldung ueber den mDNS-Dienst
+      # des Systems; ob der Kern zu sehen ist, steht hier im Log.
+      - name: Kern im Netz anmelden
+        run: |
+          nohup dns-sd -R "CI-Kern" _lzintercom._tcp local 4001 > "$RUNNER_TEMP/dns-sd.log" 2>&1 &
+          dns-sd -B _lzintercom._tcp > "$RUNNER_TEMP/dns-sd-b.log" 2>&1 & SUCHE=$!
+          sleep 8
+          kill "$SUCHE"
+          cat "$RUNNER_TEMP/dns-sd.log" "$RUNNER_TEMP/dns-sd-b.log"
+
       # Der https-Einladungslink an die Netzadresse: ATS und Zertifikat greifen
       # hier wie auf dem Telefon.
       - name: Kern finden, verbinden und Mikrofon oeffnen
