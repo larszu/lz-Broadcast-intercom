@@ -11,6 +11,25 @@
 // placed in the same timeline as the speech, so the post-show report can put
 // the two side by side.
 
+// Nothing stays for good: lines are deleted after the hours the admin chose
+// (`prune`), and they are never written into a show file (`isTranscriptEvent`).
+
+import { TRANSCRIPT_RETENTION_MAX_HOURS, type EventItem, type TranscriptionSettings } from "@broadcast/shared";
+
+/** The event list repeats the transcript for the UI; it is deleted with it. */
+export const isTranscriptEvent = (event: EventItem): boolean => event.type === "transcript" || event.type === "bookmark";
+
+/** The new settings, or what is wrong with them. */
+export function transcriptionFromBody(body: any, current: TranscriptionSettings): TranscriptionSettings | string {
+	const enabled = body?.enabled ?? current.enabled;
+	const retentionHours = body?.retentionHours ?? current.retentionHours;
+	if (typeof enabled !== "boolean") return "enabled must be true or false";
+	if (!Number.isInteger(retentionHours) || retentionHours < 1 || retentionHours > TRANSCRIPT_RETENTION_MAX_HOURS) {
+		return `retentionHours must be a whole number from 1 to ${TRANSCRIPT_RETENTION_MAX_HOURS}`;
+	}
+	return { enabled, retentionHours };
+}
+
 export interface TranscriptEntry {
 	id: string;
 	ts: number;
@@ -38,6 +57,11 @@ export class TranscriptLog {
 	list(channelId?: string): TranscriptEntry[] {
 		const all = [...this.entries].sort((a, b) => a.ts - b.ts);
 		return channelId ? all.filter((e) => e.kind === "bookmark" || e.channelId === channelId) : all;
+	}
+
+	/** Deletes everything older than `before`. */
+	prune(before: number): void {
+		this.entries = this.entries.filter((e) => e.ts >= before);
 	}
 
 	clear(): void {

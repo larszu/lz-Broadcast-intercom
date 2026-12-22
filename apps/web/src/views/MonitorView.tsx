@@ -120,7 +120,7 @@ export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
             )}
 
             {rightTab === "transcripts" && (
-              <TranscriptView state={state} api={api} compact />
+              <TranscriptView state={state} api={api} />
             )}
           </div>
         </div>

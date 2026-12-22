@@ -33,7 +33,7 @@ export default function App() {
 }
 
 function Console() {
-  const { state, setState, events, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
+  const { state, setState, connected, connection, mediaStatus, sendWs, api, setAudioChunkHandler, setMediaHandler } = useIntercomStore();
   const { t } = useLang();
   const searchParams = new URLSearchParams(window.location.search);
   const isClientMode = searchParams.get("mode") === "client"
@@ -167,12 +167,12 @@ function Console() {
         {page === "monitor" && (
           <MonitorView
             state={state}
-            events={events}
+            events={state.events}
             api={api}
           />
         )}
         {page === "setup" && (
-          <ConfigView state={state} events={events} api={api} />
+          <ConfigView state={state} events={state.events} api={api} />
         )}
       </main>
 

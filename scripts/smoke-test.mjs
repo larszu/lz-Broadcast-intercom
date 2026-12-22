@@ -246,7 +246,7 @@ async function run() {
 	if (pgm) await api("DELETE", `/api/channels/${pgm.id}`);
 	if (regie) await api("DELETE", `/api/users/${regie.id}`);
 
-	// ── Transcript: bookmarks and export ──
+	// ── Transcript: settings, bookmarks and export ──
 	// Speech needs a Vosk model, which CI does not have; a bookmark goes into
 	// the same log, so it proves the export path end to end.
 	const mark = await api("POST", "/api/transcript/bookmark", { note: "SMOKE cue 34 late" });
@@ -259,7 +259,16 @@ async function run() {
 	const srt = await (await fetch(`${BASE}/api/transcript?format=srt`)).text();
 	check("transcript SRT has a cue with timing", /^1\n00:00:00,000 --> 00:00:0\d,\d{3}\nBOOKMARK: /m.test(srt));
 	check("transcript rejects an unknown format", (await fetch(`${BASE}/api/transcript?format=doc`)).status === 400);
+	// Off until the admin allows it, and nothing stays for good.
+	const transcription = async () => (await api("GET", "/api/state")).json?.transcription;
+	check("transcription is off by default", (await transcription())?.enabled === false);
+	check("a retention period of 0 or 1000 hours → 400", (await api("PATCH", "/api/transcription/settings", { retentionHours: 0 })).status === 400
+		&& (await api("PATCH", "/api/transcription/settings", { retentionHours: 1000 })).status === 400);
+	check("transcription switches on, the retention period stays", (await api("PATCH", "/api/transcription/settings", { enabled: true })).status === 200
+		&& JSON.stringify(await transcription()) === JSON.stringify({ enabled: true, retentionHours: 24 }));
+	check("…and off again", (await api("PATCH", "/api/transcription/settings", { enabled: false })).json?.transcription?.enabled === false);
 	check("transcript clears", (await api("DELETE", "/api/transcript")).status === 200 && ((await api("GET", "/api/transcript")).json?.entries ?? []).length === 0);
+	check("…from the event feed too", !((await api("GET", "/api/state")).json?.events ?? []).some((e) => e.type === "bookmark"));
 
 	// ── Browser beltpack as PWA ──
 	// Only when the core serves a web build (CI builds before the smoke test);

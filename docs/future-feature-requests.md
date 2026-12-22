@@ -38,7 +38,7 @@ open.
 - Add back-pressure and adaptive chunking for low-bandwidth links.
   — *Deferred:* needs measurements on a real weak link.
 - Add role-based permissions for who may enable transcription per channel.
-  — *Done:* per-user `transcriptionChannelIds` in the user permissions.
+  — *Done:* per-user `transcriptionChannelIds` in the user permissions; off as a whole until the admin allows it (#42).
 
 ## Hardware and Routing
 - Add input routing bridge for external audio interfaces and virtual audio devices.
@@ -47,7 +47,7 @@ open.
   — *Deferred:* whether it helps recognition can only be judged on real audio.
 - Add multi-device speaker diarization for shared channels.
 - Add configurable retention policy for transcript data and event logs.
-  — *Partly:* fixed limits (300 events, 5,000 transcript lines since #31) and manual clearing; configurable retention is open.
+  — *Done:* transcript lines and bookmarks are deleted after 1 hour to 7 days (#42). The event log keeps its last 300 entries.
 
 ## DECT Client Roadmap
 *Needs DECT hardware* (base stations, beltpacks) for every item below; nothing here can be built or tested against the simulator alone.
