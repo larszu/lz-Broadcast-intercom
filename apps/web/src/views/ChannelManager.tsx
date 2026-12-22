@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Channel, CoreState } from "@broadcast/shared";
 import { useLang } from "../i18n";
+import { schriftAufKanalfarbe } from "../lib/kanalfarbe";
 
 interface Props {
   state: CoreState;
@@ -64,7 +65,7 @@ export function ChannelManager({ state, api }: Props) {
               </>
             ) : (
               <>
-                <span className="chBadge" style={{ background: ch.color }}>{ch.name}</span>
+                <span className="chBadge" style={{ background: ch.color, color: schriftAufKanalfarbe(ch.color) }}>{ch.name}</span>
                 <small>{ch.id}</small>
                 <div className="actionRow">
                   <button onClick={() => { setEditId(ch.id); setEditName(ch.name); setEditColor(ch.color); }}>{t.chEditBtn}</button>

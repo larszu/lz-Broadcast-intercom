@@ -32,6 +32,13 @@ export function verdict(licence) {
 // Packages whose licence field is missing or unusual, looked at by hand.
 const REVIEWED = {
 	// name: "why it is fine"
+	// The SIL Open Font License permits bundling and redistributing the font
+	// files with an application; it only forbids selling the fonts on their own
+	// and requires the licence to travel with them (it does, in the package).
+	// Public Sans is the brand typeface and is shipped locally on purpose: the
+	// system runs in event networks without internet, and fetching a font from
+	// a CDN would also leak visitors (GDPR). Read 2026-12-22.
+	"@fontsource-variable/public-sans": "OFL-1.1 — bundling the font with the app is allowed; licence ships in the package",
 };
 
 function npmFindings() {

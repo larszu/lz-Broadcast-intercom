@@ -19,6 +19,7 @@ import {
   type LibraryUser,
   type SignInResult,
 } from "./deviceLibraryClient.ts";
+import type { DesktopUpdateBridge } from "../desktopUpdate.ts";
 import type { IntercomDeviceType } from "./intercomDeviceType.ts";
 import { applyUpload, ledgerFor, planUpload, pruneLedger, type UploadLedger } from "./libraryUpload.ts";
 import { applySyncResult, cacheFor, effectiveServer, readServerUrl, withCache, type LibraryCache } from "./librarySync.ts";
@@ -32,7 +33,7 @@ interface DesktopTokenBridge {
 
 declare global {
   interface Window {
-    intercomDesktop?: { deviceLibraryToken?: DesktopTokenBridge };
+    intercomDesktop?: { deviceLibraryToken?: DesktopTokenBridge; updates?: DesktopUpdateBridge };
   }
 }
 
