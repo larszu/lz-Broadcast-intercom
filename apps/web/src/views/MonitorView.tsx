@@ -11,6 +11,8 @@ interface Props {
   onSwitchToSetup?: () => void;
 }
 
+const TRANSPORT_LABEL = { ethernet: "ETH", dect: "DECT", wifi: "WiFi" } as const;
+
 type RightTab = "devices" | "events" | "transcripts";
 
 function BatteryBar({ pct, charging }: { pct: number; charging?: boolean }) {
@@ -27,10 +29,9 @@ export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
   const { t } = useLang();
   const [rightTab, setRightTab] = useState<RightTab>("devices");
   const devices = useMemo(() => Object.values(state.devices) as BeltpackDevice[], [state.devices]);
-  const now = Date.now();
   const talkingCount = devices.filter((d) => d.talkChannelId).length;
   const stations = devices.filter((d) => !d.virtual);
-  const onlineCount = stations.filter((d) => d.lastSeenAt && now - d.lastSeenAt < 8000).length;
+  const onlineCount = stations.filter((d) => state.presence?.[d.id]?.online).length;
 
   return (
     <div className="monitorLayout">
@@ -75,7 +76,7 @@ export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
                   <p className="emptyHint">{t.dashNoDevices}</p>
                 )}
                 {devices.map((d) => {
-                  const online = d.virtual || Boolean(d.lastSeenAt && now - d.lastSeenAt < 8000);
+                  const online = Boolean(state.presence?.[d.id]?.online);
                   const talking = Boolean(d.talkChannelId);
                   const user = d.userId ? state.users[d.userId] : null;
                   const talkCh = d.talkChannelId ? talkTargetName(state, d.talkChannelId) : null;
@@ -85,7 +86,7 @@ export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
                       <div className="deviceCardHeader">
                         <span className={`onlineDot ${online ? "on" : "off"}`} />
                         <strong className="deviceCardName">{d.label}</strong>
-                        {!d.virtual && <span className={`transportBadge ${d.transport}`}>{d.transport === "wifi" ? "WiFi" : "ETH"}</span>}
+                        {!d.virtual && <span className={`transportBadge ${d.transport}`}>{TRANSPORT_LABEL[d.transport]}</span>}
                       </div>
 
                       <div className="deviceCardMeta">

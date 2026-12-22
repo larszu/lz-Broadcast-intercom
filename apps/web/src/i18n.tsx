@@ -93,8 +93,6 @@ const EN = {
   dashOnline: "Online",
   dashOffline: "Offline",
   dashTalking: "Talking",
-  dashBattery: "Battery",
-  dashSignal: "Signal",
   dashLatency: "Latency",
 
   // ── Channels ───────────────────────────────────────────
@@ -370,9 +368,6 @@ const EN = {
 
   // ── Remaining views ───────────────────────────────────
   chDeleteConfirm: "Delete channel “{name}”?",
-  dashDeviceStatus: "Device Status",
-  dashCharging: "Charging",
-  dashUnassigned: "Unassigned",
   dashNoEvents: "No events yet.",
   matrixEmpty: "Add devices and channels first.",
   matrixHint: "Each cell enables talk-routing from a source device to a destination device on a specific channel.",
@@ -684,8 +679,6 @@ const DE: typeof EN = {
   dashOnline: "Online",
   dashOffline: "Offline",
   dashTalking: "Spricht",
-  dashBattery: "Akku",
-  dashSignal: "Signal",
   dashLatency: "Latenz",
   chTitle: "Kan\u00e4le",
   chAddTitle: "Kanal hinzuf\u00fcgen",
@@ -926,9 +919,6 @@ const DE: typeof EN = {
 
   // ── Übrige Ansichten ──────────────────────────────────
   chDeleteConfirm: "Kanal „{name}“ löschen?",
-  dashDeviceStatus: "Gerätestatus",
-  dashCharging: "Lädt",
-  dashUnassigned: "Nicht zugewiesen",
   dashNoEvents: "Noch keine Ereignisse.",
   matrixEmpty: "Zuerst Geräte und Kanäle anlegen.",
   matrixHint: "Jede Zelle schaltet das Sprechen von einem Quellgerät zu einem Zielgerät auf einem bestimmten Kanal.",
