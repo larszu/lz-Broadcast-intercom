@@ -638,15 +638,6 @@ export type ClientMessage =
       };
     }
   | {
-      type: "transcribe_audio";
-      payload: {
-        id: string;
-        channelId: string;
-        sampleRate: number;
-        audio: string;
-      };
-    }
-  | {
       type: "set_user";
       payload: {
         id: string;
@@ -683,15 +674,6 @@ export type ClientMessage =
 export type ServerMessage =
   | { type: "state"; payload: CoreState }
   | { type: "event"; payload: EventItem }
-  | {
-      type: "audio_chunk";
-      payload: {
-        fromDeviceId: string;
-        channelId: string;
-        sampleRate: number;
-        audio: string; // base64 Int16 PCM
-      };
-    }
   /** Server teilt einem Gerät mit, dass ein temporärer Direktruf-Kanal geöffnet wurde */
   | {
       type: "temp_channel_opened";
@@ -702,7 +684,7 @@ export type ServerMessage =
       type: "temp_channel_closed";
       payload: { tempChannelId: string };
     }
-  /** Which audio path the core offers. Sent once after connecting. */
+  /** Whether the core has audio. Sent after connecting and on every change. */
   | { type: "media_status"; payload: MediaStatus }
   | {
       type: "media_response";
@@ -716,10 +698,10 @@ export type ServerMessage =
   /** The producer is gone or this device may no longer hear it. */
   | { type: "media_producer_closed"; payload: { producerId: string } };
 
-/** Opus over WebRTC (mediasoup) or the older PCM over WebSocket. */
+/** Opus over WebRTC (mediasoup), or why the core has no audio. */
 export type MediaStatus =
   | { engine: "mediasoup"; port: number; addresses: string[] }
-  | { engine: "ws-pcm"; reason: string };
+  | { engine: "none"; reason: string };
 
 
 // ═══════════════════════════════════════════════════════════════════════════

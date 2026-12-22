@@ -67,10 +67,10 @@ test("recipients: listeners of the channel, never the sender, matrix can cut a p
 	assert.equal(activeTalk(s, "a"), null);
 });
 
-test("a second engine on the same port falls back instead of throwing", async () => {
+test("a second engine on the same port says why instead of throwing", async () => {
 	const second = await startMediaEngine({ listenIps: ["127.0.0.1"], port, talkOf: () => null, notify: () => {} });
 	assert.equal(second.engine, null);
-	assert.equal(second.status.engine, "ws-pcm");
+	assert.equal(second.status.engine, "none");
 });
 
 test("talk resumes the producer and only entitled listeners may consume", async () => {

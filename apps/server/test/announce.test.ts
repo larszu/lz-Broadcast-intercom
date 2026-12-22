@@ -150,9 +150,19 @@ function system(settings = {}): CoreState {
 	return state;
 }
 
-function voice(state: CoreState, engine: MediaEngine | null = null) {
+/** Stands in for the media engine: it takes the packets and has no listeners to wait for. */
+function deaf() {
+	const packets: Array<{ data: Buffer; at: number }> = [];
+	const engine = {
+		openVoice: async () => ({ payloadType: 100, ssrc: 1, closed: false, send: (data: Buffer) => packets.push({ data, at: performance.now() }) }),
+		sync: async () => {},
+		allListening: () => true,
+	} as unknown as MediaEngine;
+	return { engine, packets };
+}
+
+function voice(state: CoreState, engine: MediaEngine | null = deaf().engine) {
 	const log: string[] = [];
-	const pcm: Array<{ to: string[]; rate: number; pcm: Buffer; at: number }> = [];
 	const announcer: Announcer = new Announcer({
 		state: () => state,
 		engine: () => engine,
@@ -163,7 +173,6 @@ function voice(state: CoreState, engine: MediaEngine | null = null) {
 			void engine?.sync();
 			announcer.stateChanged();
 		},
-		sendPcm: (target, rate, data) => pcm.push({ to: talkRecipients(state, VOICE, target), rate, pcm: Buffer.from(data), at: performance.now() }),
 		line: (target, text) => log.push(`line ${target} ${text}`),
 		event: (text) => {
 			log.push(text);
@@ -174,7 +183,7 @@ function voice(state: CoreState, engine: MediaEngine | null = null) {
 		state.devices[id].talkChannelId = target;
 		announcer.stateChanged();
 	};
-	return { announcer, log, pcm, press };
+	return { announcer, log, press };
 }
 
 const speech = (ms: number, rate = 16000) => parseWav(wav(ms, rate));
@@ -261,17 +270,24 @@ test("routing: listeners and matrix as for any station; one person gets it on al
 	assert.deepEqual(talkRecipients(state, "a", "all"), ["b", "c"]);
 });
 
-test("without the media engine the whole sentence goes out as PCM, unchanged", async () => {
+test("the whole sentence goes out in real time, not in one burst", async () => {
 	const state = system({ channelIds: ["ch2"] });
-	const { announcer, log, pcm } = voice(state);
-	const said = speech(410, 24000);
-	announcer.add("ch2", "normal", said, "Camera 2 stand by");
+	const { engine, packets } = deaf();
+	const { announcer, log } = voice(state, engine);
+	announcer.add("ch2", "normal", speech(410, 24000), "Camera 2 stand by");
 	assert.equal(state.devices[VOICE].talkChannelId, "ch2", "on air at once");
 	await until("the end", () => log.includes("off"));
 	assert.deepEqual(log, ["on ch2", "line ch2 Camera 2 stand by", "off"]);
-	assert.deepEqual(Buffer.concat(pcm.map((item) => item.pcm)), Buffer.from(said.pcm));
-	assert.ok(pcm.every((item) => item.rate === 24000 && item.to.join() === "a,b"));
-	assert.ok(pcm.at(-1)!.at - pcm[0].at > 200, "in real time, not in one burst");
+	assert.equal(packets.length, 21, "410 ms are 21 packets of 20 ms, the last one filled up");
+	assert.ok(packets.at(-1)!.at - packets[0].at > 200, "in real time, not in one burst");
+});
+
+test("without the media engine nobody could hear it: refused, and not in the transcript", () => {
+	const state = system({ channelIds: ["ch2"] });
+	const { announcer, log } = voice(state, null);
+	assert.throws(() => announcer.add("ch2", "high", speech(20), "unheard"), (error) => error instanceof AnnounceError && error.status === 503);
+	assert.throws(() => announcer.add("ch1", "high", speech(20)), (error) => error instanceof AnnounceError && error.status === 403, "rights come first");
+	assert.deepEqual(log, []);
 });
 
 test("people first: normal waits and is dropped, high is heard along", async () => {
@@ -443,13 +459,12 @@ test("Opus: the sentence passes the router, only for its listeners, and waits fo
 	assert.equal(started.status.engine, "mediasoup", JSON.stringify(started.status));
 	engine = started.engine!;
 	for (const id of ["a", "c"]) await engine.request(id, "create_transport", { direction: "recv" });
-	const { announcer, log, pcm } = voice(state, engine);
+	const { announcer, log } = voice(state, engine);
 	announcer.prepare();
 
 	let previous: { data: Buffer; at: number } | undefined;
 	for (const rate of [16000, 24000, 48000]) {
 		packets.length = 0;
-		pcm.length = 0;
 		log.length = 0;
 		const asked = performance.now();
 		const cold = opened === 0;
@@ -486,7 +501,6 @@ test("Opus: the sentence passes the router, only for its listeners, and waits fo
 			assert.ok(Math.abs(byClock - byWall) < 15, `the RTP clock follows the silence (${byClock.toFixed(1)} and ${byWall.toFixed(1)} ms)`);
 		}
 		previous = packets.at(-1);
-		assert.ok(pcm.length > 0, "and the PCM listeners are served from the same clock");
 	}
 	assert.deepEqual(told, ["a media_producer"], "c is not on the channel; a second sentence needs no new round trip");
 
