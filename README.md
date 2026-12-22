@@ -45,6 +45,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
+- **Light and dark** — every surface comes in both, with a visible **Auto · Light · Dark** switch in the header (operator console) and next to the beltpack's settings button. Auto follows the phone or desktop; the choice is remembered per browser. Dark is anthracite, not navy: surfaces and text stay neutral and brand blue is used as an accent only, following the house UI rules
 - **Intercom plan import** — reads the vendor-neutral `avplan-intercom` file the AV Planner Suite exports: conferences, stations, and talk/listen kept apart. Merged by name, never deleting ([details](docs/plan-import.md))
 
 ---
@@ -87,7 +88,10 @@ Create a new show configuration or open a saved one.
 
 ![Start screen](docs/screenshots/01-start.png)
 
-> Screens are captured from the running app with seeded demo data (`docs/screenshots/`).
+> Screens come from the running core: `npm run docs:shots` (needs a built UI and a
+> running server, see [Testing](#testing-headless)) drives headless Chrome, seeds the
+> demo show and writes `docs/screenshots/` in the same sizes every time. `THEME=light`
+> takes the light set.
 
 ---
 
@@ -454,6 +458,22 @@ npm run library:check       # facet round trip, no project data, sync, offline c
 
 The Companion module has its own end-to-end test that drives the real module
 logic against a running core — see [`companion-module/`](companion-module/).
+
+The README pictures are taken the same way — headless Chrome against a running
+core, demo show seeded, always the same sizes:
+
+```bash
+npm run build
+INTERCOM_ADMIN_PASSWORD=check-admin-password npm run dev:server   # terminal 1
+npm run docs:shots          # terminal 2  (THEME=light for the light set, OUT=… elsewhere)
+```
+
+The surface rules (neutral surfaces, brand blue as accent, rounded corners and
+shadows only from tokens, light **and** dark) are guarded:
+
+```bash
+npm run brand:check
+```
 
 The licence guard reads the lockfiles and fails on GPL, AGPL, SSPL, LGPL or an
 unstated licence in what is shipped:
