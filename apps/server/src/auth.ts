@@ -166,7 +166,7 @@ const CONTROL_ACCESS: Array<[string, RegExp]> = [
 	["POST", /^\/api\/configs\/load$/],
 	["POST", /^\/api\/announce$/],
 	["DELETE", /^\/api\/announce\/[^/]+$/],
-	["GET", /^\/api\/announce\/targets$/],
+	["GET", /^\/api\/announce\/[^/]+$/],
 ];
 /** Reads that show more than the running state. */
 const ADMIN_READS = [/^\/api\/fs\//, /^\/api\/access-keys$/, /^\/api\/transcript$/, /^\/api\/announce\//];

@@ -300,7 +300,10 @@ say -o cue.wav --file-format=WAVE --data-format=LEI16@24000 "Camera two, stand b
 
 curl -X POST "http://localhost:4001/api/announce?channel=CAM&priority=normal&text=Camera%20two%2C%20stand%20by" \
   -H "Authorization: Bearer $KEY" -H "Content-Type: audio/wav" --data-binary @cue.wav
-#  -> 202 {"id":"913e9d8f-…","durationMs":1749}
+#  -> 202 {"id":"913e9d8f-…","durationMs":1749,"state":"running"}
+
+curl -H "Authorization: Bearer $KEY" http://localhost:4001/api/announce/913e9d8f-…
+#  -> {"state":"done"}
 
 curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4001/api/announce/913e9d8f-…
 ```
@@ -313,6 +316,10 @@ curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4001/api/announc
 - **People come first.** While someone talks on the channel (or calls everyone),
   a `normal` announcement waits up to two seconds and is then dropped; one that
   is already running stops. `priority=high` does not wait and is heard along.
+- **In time or not at all.** With `maxWaitMs=` a sentence whose first word cannot
+  come within that time is dropped. A "stand by" after the cut is worse than none.
+- **What became of it**: `GET /api/announce/:id` says `waiting`, `running`, `done`,
+  `dropped` or `stopped`, the last two with a `reason`. The last hundred are kept.
 - **One voice, one sentence at a time.** The rest waits, `high` before `normal`;
   more than five or more than 15 s of waiting sound is answered with 429.
 - `text` (up to 500 characters) goes into the transcript as it is; the synthetic
@@ -321,7 +328,7 @@ curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4001/api/announc
 
 | Status | Meaning |
 |---|---|
-| 202 | accepted: `{ id, durationMs }` — dropping it later shows in the event log |
+| 202 | accepted: `{ id, durationMs, state }` — it may still be dropped, ask for its status |
 | 400 | file or parameters not usable, or a name that fits more than one target |
 | 401 / 403 | no valid key / target not allowed |
 | 404 | unknown target; for `DELETE`: neither waiting nor running |
@@ -646,7 +653,7 @@ sign-in itself, the talktome login, and — with the control key —
 | DELETE | `/api/feeds/:id` | Delete a feed and end its media |
 | POST/DELETE | `/api/feeds/:id/ingest` | Open plain RTP ports for the feed `{ video?: "vp8" \| "h264" }` / close the source |
 | POST | `/api/control/action` | Companion control action |
-| POST/DELETE | `/api/announce`, `/api/announce/:id` | Speak a WAV file into a channel or to a person / cancel it ([details](#announcements-from-another-program)) |
+| POST/GET/DELETE | `/api/announce`, `/api/announce/:id` | Speak a WAV file into a channel or to a person / ask what became of it / cancel it ([details](#announcements-from-another-program)) |
 | GET | `/api/announce/targets` | Where announcements are allowed: `[{ id, name, kind }]` |
 | GET/PATCH | `/api/automation/announcer` | Name and rights of the announcing voice `{ name, channelIds, allowPeople, allowEmergency }` |
 | PATCH | `/api/matrix` | Set a matrix route (from → to on channel) |

@@ -331,6 +331,25 @@ test("people first: the wait ends when the channel is free; a running one steps 
 	assert.equal(state.devices[VOICE].talkChannelId, "ch2", "a station that vanished while talking blocks nothing");
 });
 
+test("said in time or not at all, and what became of it can be asked", async () => {
+	const state = system({ channelIds: ["ch2"] });
+	const { announcer, press } = voice(state);
+	press("b", "ch2");
+	const late = announcer.add("ch2", "normal", speech(200), "", 100);
+	const patient = announcer.add("ch2", "normal", speech(200), "", 1900);
+	assert.deepEqual(announcer.status(late), { state: "waiting" });
+	await sleep(300);
+	assert.deepEqual(announcer.status(late), { state: "dropped", reason: "too late" });
+	press("b", undefined);
+	assert.deepEqual(announcer.status(patient), { state: "running" });
+	// Behind a running one the time runs as well.
+	const behind = announcer.add("ch2", "high", speech(200), "", 20);
+	await until("the end", () => announcer.status(patient)?.state === "done");
+	assert.deepEqual(announcer.status(behind), { state: "dropped", reason: "too late" });
+	assert.equal(announcer.status("nobody"), null);
+	assert.equal(state.devices[VOICE].talkChannelId, undefined);
+});
+
 test("queue: one at a time, high first, bounded, cancellable, and rights are checked again", async () => {
 	const state = system({ channelIds: ["ch1", "ch2"], allowPeople: true });
 	const { announcer, log } = voice(state);
@@ -386,15 +405,19 @@ test("REST: key, statuses and answers of the contract", async () => {
 
 		const ok = await call("POST", `/api/announce?channel=cam&priority=normal&text=${encodeURIComponent("Kamera 2,\nbitte  Totale")}`, short);
 		assert.equal(ok.status, 202);
-		assert.deepEqual(Object.keys(ok.json), ["id", "durationMs"]);
+		assert.deepEqual(Object.keys(ok.json), ["id", "durationMs", "state"]);
 		assert.equal(ok.json.durationMs, 60);
 		await until("the sentence", () => log.includes("off"));
 		assert.ok(log.includes("line ch2 Kamera 2, bitte Totale"), "one line, from the text and not from the sound");
+		assert.deepEqual(await call("GET", `/api/announce/${ok.json.id}`), { status: 200, json: { state: "done" } });
+		assert.equal((await call("GET", `/api/announce/${ok.json.id}`, undefined, { Authorization: "" })).status, 401);
+		assert.equal((await call("GET", "/api/announce/unknown")).status, 404);
 
 		const status = async (query: string, body?: Buffer, headers = {}) => (await call("POST", `/api/announce?${query}`, body, headers)).status;
 		assert.equal(await status("", short), 400);
 		assert.equal(await status("channel=CAM&user=u1", short), 400);
 		assert.equal(await status("channel=CAM&priority=urgent", short), 400);
+		for (const ms of ["-1", "1.5", "soon", ""]) assert.equal(await status(`channel=CAM&maxWaitMs=${ms}`, short), 400);
 		assert.equal(await status(`channel=CAM&text=${"x".repeat(501)}`, short), 400);
 		assert.equal(await status("channel=CAM", Buffer.from("not a wav")), 400);
 		assert.equal(await status("channel=CAM"), 400, "no body");
