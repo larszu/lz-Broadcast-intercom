@@ -8,6 +8,7 @@ import { AdminGate, adminSignOut } from "./views/AdminGate";
 import { MonitorView } from "./views/MonitorView";
 import { ConfigView } from "./views/ConfigView";
 import { FirstStartWizard } from "./views/FirstStartWizard";
+import { UpdateDialog, UpdateHint } from "./views/DesktopUpdate";
 import { FuehrungsHost } from "./views/FuehrungsHost";
 import { useFuehrung, fuehrungStarten, fuehrungErledigt } from "./lib/fuehrung";
 import { useLang } from "./i18n";
@@ -28,7 +29,7 @@ export default function App() {
   const params = new URLSearchParams(window.location.search);
   const isStation = params.get("mode") === "client" || ["phone", "web", "feed"].includes(params.get("client") || "");
   // Beltpacks and feed sources come in by link; only the admin's side has a door.
-  return isStation ? <Console /> : <AdminGate><Console /></AdminGate>;
+  return isStation ? <Console /> : <><AdminGate><Console /></AdminGate><UpdateDialog /></>;
 }
 
 function Console() {
@@ -138,6 +139,7 @@ function Console() {
         </nav>
 
         <div className="topBarActions">
+          <UpdateHint />
           <span className="configLabel">{state.activeConfig.name}</span>
           <button className="topBarBtn" onClick={saveConfig}>{t.configSave}</button>
           <button className="topBarBtn" onClick={() => setShowSaveAs((s) => !s)}>{t.configSaveAs}</button>

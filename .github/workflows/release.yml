@@ -82,7 +82,7 @@ jobs:
       - name: Sync package.json version to tag
         # Tag und package.json.version driften sonst auseinander. electron-builder
         # liest apps/desktop/package.json.version -> Dateiname
-        # "LZ Broadcast Intercom-X.Y.Z-arch.ext" MUSS dem Tag entsprechen. Sowohl
+        # "LZ-Broadcast-Intercom-X.Y.Z-arch.ext" MUSS dem Tag entsprechen. Sowohl
         # die Wurzel als auch das Desktop-Paket werden gesetzt (nur im Runner,
         # ohne Commit/Tag). workflow_dispatch ohne Tag wird uebersprungen.
         if: startsWith(github.ref, 'refs/tags/v')
@@ -139,6 +139,13 @@ jobs:
       - name: Gepackte App startet mit Medienweg
         shell: bash
         run: node apps/desktop/check-packaged.mjs
+
+      # Update-Kanal, Manifest, Dateinamen und die Knoepfe im Fenster gibt es
+      # so nur im Paket. Statt GitHub antwortet ein Stellvertreter auf diesem
+      # Rechner; installiert wird nichts.
+      - name: Gepackte App findet, prueft und laedt ein Update
+        shell: bash
+        run: node apps/desktop/check-updates.mjs
 
       # Die Intel-Haelfte laesst sich auf dem ARM-Runner nicht verlaesslich
       # starten (Electron unter Rosetta kam im Probelauf nicht hoch). Geprueft
@@ -205,6 +212,17 @@ jobs:
           pruefe '*.zip'          'macOS-Auto-Update: Squirrel.Mac spielt nur aus einem zip ein'
           pruefe 'latest.yml'     'Update-Manifest Windows'
           pruefe 'latest-mac.yml' 'Update-Manifest macOS'
+          # Bis v0.3.0 nannten die Manifeste Dateien, die es am Release nicht
+          # gab (Leerzeichen im Namen): jedes In-App-Update waere mit 404
+          # gescheitert.
+          for datei in $(find artifacts -name 'latest*.yml' -exec sed -n 's/^  - url: //p' {} +); do
+            if [ -n "$(find artifacts -type f -name "$datei")" ]; then
+              echo "ok   $datei (aus dem Manifest)"
+            else
+              echo "FEHLT $datei -- steht im Update-Manifest, liegt aber nicht dabei"
+              fehlt=1
+            fi
+          done
           if [ "$fehlt" -ne 0 ]; then
             echo
             echo "Erst den fehlenden Build-Job reparieren, dann den Tag neu setzen."

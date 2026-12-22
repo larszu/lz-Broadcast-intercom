@@ -43,6 +43,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Plugin Bridge** — optional VST/audio plugin integration via WebSocket
 - **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. Optional like Vosk — without it the core stays on PCM over WebSocket; `GET /api/media/status` says which path is active. The core listens in on a talking station itself (Opus decoded to 16 kHz PCM), so **transcription, keyword rules and live captions** follow what is actually said on the channel, a line ends when the talk ends, and listeners that cannot receive WebRTC still get the audio as PCM. The **browser beltpack** talks and listens this way: the microphone is sent as Opus only while the station talks (no RTP leaves the browser otherwise), also when a Companion key opens the talk; if WebRTC cannot be set up it keeps working over PCM. After a reconnect the beltpack registers again by itself. The **desktop app** (Electron 45, Node 24) carries the engine's worker for Windows x64 and for both macOS architectures; the release run starts the packaged app and fails if it comes up without it
 - **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
+- **Updates on request** — the desktop app says when there is a new version, and downloads and installs it only when asked ([details](#updates))
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
 - **Light and dark** — every surface comes in both, with a visible **Auto · Light · Dark** switch in the header (operator console) and next to the beltpack's settings button. Auto follows the phone or desktop; the choice is remembered per browser. Dark is anthracite, not navy: surfaces and text stay neutral and brand blue is used as an accent only, following the house UI rules
@@ -394,13 +395,46 @@ Releases are built in CI: pushing a `v*` tag runs
 `windows-latest` and `macos-latest` and attaches the `.exe` (Windows), `.dmg` +
 `.zip` (macOS universal) and the `electron-updater` manifests
 (`latest.yml` / `latest-mac.yml`) to the GitHub Release. Installers are named
-`LZ Broadcast Intercom-<version>-<arch>.<ext>`. macOS is ad-hoc signed
+`LZ-Broadcast-Intercom-<version>-<arch>.<ext>` (no spaces: GitHub would rename
+the file, and the update manifest would point at nothing — the run checks that
+every file a manifest names is there). macOS is ad-hoc signed
 (no paid certificate), so first launch needs right-click → **Open**; Windows is
 unsigned (SmartScreen shows "unknown publisher").
 
-The desktop window gets a preload (`dist/preload.cjs`) with one bridge: the
-device library token, encrypted by the main process with Electron
-`safeStorage`. See [docs/device-library.md](docs/device-library.md).
+### Updates
+
+The app looks for a new release at every start and through **Check for updates…**
+(app menu on macOS, Help on Windows) or Setup → Settings & Logs → About. It asks
+GitHub, nothing else, and works without an answer. Three steps, and the last two
+only happen when you press the button:
+
+1. **Check** — version, date and changes. During a show nothing pops up; an
+   *Update x.y.z* button appears in the header.
+2. **Download** — the intercom keeps running. The file must have the name for
+   this product, version, architecture and format, and the SHA-512 the release
+   names; otherwise it is deleted and the installed version stays.
+3. **Install** — closes the app, and with it the intercom. The window says how
+   many stations are connected at that moment.
+
+| Copy | Step 3 |
+|---|---|
+| Windows, installed | installs and starts again |
+| macOS | the checked DMG opens from Downloads; you drag the app into Applications. macOS lets an app replace itself only with an Apple Developer ID signature, which this build does not have |
+| Windows, portable | the release page opens, you take the new file |
+
+Shows, passwords and models stay in the user-data folder and are not touched.
+The manifest itself is not signed yet; it is as trustworthy as the GitHub
+release it comes from. Updates cover the desktop app with the core and media
+worker inside it. A core you run yourself (Pi, container, `npm`) and the
+browser beltpacks it serves are updated there, not from this window. Versions up
+to 0.3.0 have no update check: install the next one by hand.
+
+`node apps/desktop/check-updates.mjs` takes a packaged app through all of this
+against a stand-in for GitHub; the release run does it on Windows and macOS.
+
+The desktop window gets a preload (`dist/preload.cjs`) with two bridges: the
+updates, and the device library token, encrypted by the main process with
+Electron `safeStorage`. See [docs/device-library.md](docs/device-library.md).
 
 Configs and Vosk models are stored in the OS user-data directory when running as
 the packaged app (the app bundle itself is read-only); the core reads
@@ -429,7 +463,8 @@ direct-call temporary channels).
 
 The media engine is tested against a real mediasoup worker, without a browser
 or an audio device — who is told about a talker, who may consume, and that a
-listener who leaves is cut on the server:
+listener who leaves is cut on the server. The same run covers the update
+sequence of the desktop app:
 
 ```bash
 npm test

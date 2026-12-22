@@ -15,5 +15,8 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.25.12"
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
 }
