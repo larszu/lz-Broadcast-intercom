@@ -12,8 +12,10 @@
  * Also wird hier die gebaute Oberflaeche auf einem EIGENEN Port
  * ausgeliefert, window.Capacitor vor dem ersten Skript gesetzt und der
  * ganze Weg einmal gegangen: Verbindungsschritt, falsche Adresse, richtige
- * Adresse, Beltpack. Das deckt ohne Telefon ab, was ein Telefon zeigen
- * wuerde — CORS, WebSocket ueber die Grenze, gespeicherte Adresse.
+ * Adresse, Beltpack. Das deckt CORS, den WebSocket ueber die Grenze und die
+ * gespeicherte Adresse ab. NICHT ab deckt es, was nur die echte WebView
+ * verbietet: Mixed Content, App Transport Security, das selbst ausgestellte
+ * Zertifikat. Das prueft scripts/app-durchlauf.js in Simulator und Emulator.
  *
  * Lauf (Kern laeuft, wie beim Rauchtest):
  *   npm run build
@@ -123,6 +125,7 @@ await warte(3000);
 console.log("   gespeicherte Adresse:", await js(`localStorage.getItem('lzi.kern')`));
 console.log("   Adresszeile:        ", await js(`location.search`));
 console.log("   Ueberschrift jetzt: ", await js(`document.querySelector('.phoneSetupCard h1, .phoneHeader h1')?.textContent`));
+console.log("   Wechsel-Knopf da:", await js(`Boolean(document.querySelector('.phoneSetupWechsel'))`));
 await schuss(`03-einrichtung-${THEME}.png`);
 
 console.log("4) Einrichtung bestaetigen → Sprechtaste und Kanaele?");
@@ -131,7 +134,6 @@ await warte(3500);
 console.log("   verbunden:", await js(`document.querySelector('.phoneConn')?.textContent`));
 console.log("   Kanaele:  ", await js(`document.querySelectorAll('.phoneSlot, .phoneChannelRow, .pttSliderTrack').length`));
 await schuss(`04-beltpack-${THEME}.png`);
-console.log("   Wechsel-Knopf da:", await js(`Boolean(document.querySelector('.phoneSetupWechsel'))`));
 
 console.log("\nKonsole der Seite:");
 for (const z of logs.filter((l) => /lzi-app|error|Error|failed/i.test(l)).slice(0, 12)) console.log("  ", z);
