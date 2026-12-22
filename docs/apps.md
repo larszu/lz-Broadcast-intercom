@@ -38,7 +38,7 @@ network can read the signalling. The audio itself is WebRTC and encrypted.
 npm run app:sync        # builds the web UI and copies it into ios/ and android/
 npm run ios:open        # opens Xcode
 npm run android:open    # opens Android Studio
-npm run app:bilder      # regenerates icon and splash from favicon.svg
+npm run app:bilder      # regenerates icon and splash from scripts/app-symbol.svg (copied from lz-icons)
 npm run app:check       # the guard that CI runs
 npm run app:probe       # the app path without a phone (see below)
 ```
