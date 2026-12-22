@@ -18,11 +18,11 @@
   Paket. Die Verbindung zum Kern ist von da an eine gewoehnliche Anfrage —
   `http://<anlage>:4001` genuegt, und niemand klickt mehr eine
   Zertifikatswarnung weg. Deshalb ist der Klartext-Weg in den nativen
-  Huellen ausdruecklich erlaubt (Info.plist, network_security_config.xml):
-  er gilt nur fuer das lokale Netz, in dem die Anlage steht.
+  Huellen ausdruecklich erlaubt (Info.plist, network_security_config.xml).
 */
 
 const SCHLUESSEL = "lzi.kern";
+const SCHLUESSEL_ZULETZT = "lzi.kern.zuletzt";
 
 type CapacitorFenster = Window & {
   Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
@@ -48,8 +48,7 @@ export function plattform(): string {
  * Erlaubt ist alles, was an der Anlage herumliegt: die nackte Adresse
  * (`192.168.0.10`), die mit Port, die mit Schema, und der komplette
  * Einladungslink aus dem QR-Code der Konsole. Aus dem Link wird nur die
- * Herkunft genommen — die Kennung des Geraets steht in seinen Parametern
- * und wird getrennt gelesen (siehe `einladung`).
+ * Herkunft genommen; Parameter wie `deviceId` liest `einladung` getrennt.
  */
 export function normalisiereKern(eingabe: string): string | null {
   const roh = eingabe.trim();
@@ -70,7 +69,38 @@ export function normalisiereKern(eingabe: string): string | null {
   return `${url.protocol}//${url.host}`;
 }
 
-/** Was im Einladungslink sonst noch steckt: Geraet, Name, Benutzer. */
+/** Ist das eine Adresse im eigenen Netz (RFC 1918, Tailscale, .local, nackter Name)? */
+function imLokalenNetz(host: string): boolean {
+  if (!host.includes(".") && !host.includes(":")) return true;
+  if (/\.(local|lan|internal|home\.arpa)$/i.test(host)) return true;
+  const m = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
+    || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+}
+
+/** Abstand zwischen HTTP- und HTTPS-Port des Kerns (`TLS_PORT = PORT + 442`). */
+const TLS_ABSTAND = 442;
+
+/**
+ * Die Adressen, die zu einer Eingabe zu probieren sind, in dieser Reihenfolge.
+ *
+ * Wer die Konsole ueber HTTPS offen hat, bekommt dort einen Einladungslink
+ * auf `https://<anlage>:4443`. Dessen Zertifikat ist selbst ausgestellt, und
+ * eine WebView lehnt es ohne Rueckfrage ab. Derselbe Kern spricht daneben
+ * http; im lokalen Netz wird deshalb auch dieser Port probiert. Bei einer
+ * Adresse im Internet nicht: dort waere das ein stiller Verzicht auf TLS.
+ */
+export function kernKandidaten(basis: string): string[] {
+  const url = new URL(basis);
+  if (url.protocol !== "https:" || !imLokalenNetz(url.hostname)) return [basis];
+  const port = Number(url.port || 443);
+  const http = port > TLS_ABSTAND + 1023 ? port - TLS_ABSTAND : 4001;
+  return [basis, `http://${url.hostname}:${http}`];
+}
+
+/** Was im Link sonst noch stecken kann: Geraet, Name, Benutzer. */
 export function einladung(eingabe: string): Record<string, string> {
   try {
     const url = new URL(eingabe.trim());
@@ -105,10 +135,23 @@ export function kernBasis(): string {
 export function setzeKernBasis(basis: string): void {
   gemerkt = basis;
   try {
-    if (basis) window.localStorage.setItem(SCHLUESSEL, basis);
-    else window.localStorage.removeItem(SCHLUESSEL);
+    if (basis) {
+      window.localStorage.setItem(SCHLUESSEL, basis);
+      window.localStorage.setItem(SCHLUESSEL_ZULETZT, basis);
+    } else {
+      window.localStorage.removeItem(SCHLUESSEL);
+    }
   } catch {
     /* Speicher gesperrt: die Adresse gilt dann nur fuer diese Sitzung. */
+  }
+}
+
+/** Die zuletzt benutzte Adresse, auch nach „Anderes Intercom“: Vorschlag im Feld. */
+export function zuletztBenutzt(): string {
+  try {
+    return window.localStorage.getItem(SCHLUESSEL_ZULETZT) || "";
+  } catch {
+    return "";
   }
 }
 

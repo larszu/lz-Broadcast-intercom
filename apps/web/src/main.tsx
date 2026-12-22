@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { LangProvider } from "./i18n";
 import { huelleVorbereiten } from "./lib/huelle";
+import { istNativeHuelle } from "./lib/kern";
 import "./styles.css";
 
 // In der Handy-App: Klassen, Viewport und die Beweiszeile fuer die CI.
@@ -17,7 +18,9 @@ huelleVorbereiten();
 // operator UI is not meant to be installed on a phone, and the manifest's
 // start page is the beltpack. Service workers need a secure context (HTTPS
 // on the LAN, or localhost); on plain http the page works as before.
-if (new URLSearchParams(location.search).get("mode") === "client") {
+// Not in the phone app: its files are in the package, a second cache could
+// only serve an older build after an update.
+if (!istNativeHuelle() && new URLSearchParams(location.search).get("mode") === "client") {
   const manifest = document.createElement("link");
   manifest.rel = "manifest";
   manifest.href = "/manifest.webmanifest";

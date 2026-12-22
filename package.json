@@ -30,7 +30,7 @@
     "dev:web": "npm run dev -w @broadcast/web",
     "dev:mock": "concurrently -n server,web -c green,blue \"cross-env MOCK_DEVICES=1 npm run dev -w @broadcast/server\" \"npm:dev:web\"",
     "build": "node scripts/build-licenses.mjs && npm run build -w @broadcast/shared && npm run build -w @broadcast/server && npm run build -w @broadcast/web",
-    "test": "node --import tsx --test apps/server/test/*.test.ts apps/desktop/test/*.test.ts",
+    "test": "node --import tsx --test apps/server/test/*.test.ts apps/desktop/test/*.test.ts apps/web/test/*.test.ts",
     "typecheck:desktop": "tsc -p apps/desktop/tsconfig.json",
     "license:check": "node scripts/license-check.mjs",
     "test:smoke": "node scripts/smoke-test.mjs",

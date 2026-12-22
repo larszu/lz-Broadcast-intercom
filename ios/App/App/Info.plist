@@ -76,10 +76,9 @@
 	<string>Das Beltpack verbindet sich mit dem Intercom-Kern im selben Netz (Produktions-WLAN oder LAN). Es sendet nichts ins Internet.</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<!-- Der Kern meldet sich per mDNS an (INTERCOM_MDNS); damit kann die
-		     App ihn spaeter finden, ohne dass jemand eine Adresse tippt. -->
-		<string>_lz-intercom._tcp</string>
-		<string>_http._tcp</string>
+		<!-- Derselbe Name wie SERVICE_TYPE in apps/server/src/discovery.ts.
+		     Die Suche selbst ist noch nicht gebaut (Issue #85). -->
+		<string>_lzintercom._tcp</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>

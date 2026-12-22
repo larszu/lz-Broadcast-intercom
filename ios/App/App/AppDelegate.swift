@@ -7,7 +7,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // Die Sprechtaste muss waehrend der Sendung erreichbar bleiben: Der
+        // Bildschirm geht nicht von selbst aus, solange die App vorn ist.
+        application.isIdleTimerDisabled = true
         return true
     }
 

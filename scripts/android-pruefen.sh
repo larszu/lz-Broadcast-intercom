@@ -72,3 +72,11 @@ case "$zeile" in
 	exit 1
 	;;
 esac
+
+# Der https-Einladungslink: Zertifikat und Mixed Content greifen erst in der
+# echten WebView. 10.0.2.2 ist im Emulator der Rechner, auf dem der Kern laeuft.
+ergebnis=0
+node scripts/android-durchlauf.mjs "https://10.0.2.2:4443/?mode=client" || ergebnis=$?
+adb exec-out screencap -p > "$OUT/beltpack.png" || true
+adb logcat -d > "$OUT/logcat.txt"
+exit "$ergebnis"

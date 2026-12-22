@@ -87,6 +87,11 @@ if (existsSync("ios")) {
   ]) {
     pruefe(plist.includes(schluessel), `ios/App/App/Info.plist: ${schluessel} fehlt — ${warum}.`);
   }
+  const dienst = lies("apps/server/src/discovery.ts").match(/SERVICE_TYPE = "([^"]+)"/)?.[1];
+  pruefe(
+    plist.includes(`<string>_${dienst}._tcp</string>`),
+    `ios/App/App/Info.plist: NSBonjourServices nennt nicht _${dienst}._tcp (SERVICE_TYPE des Kerns) — iOS liefert dann nie einen Treffer.`,
+  );
   pruefe(
     /<key>UIBackgroundModes<\/key>\s*<array>[\s\S]*?<string>audio<\/string>/.test(plist),
     "ios/App/App/Info.plist: UIBackgroundModes/audio fehlt — iOS friert die WebView ein, sobald der Bildschirm ausgeht, und das Beltpack ist mitten in der Sendung still.",
@@ -128,8 +133,7 @@ try {
 } catch {
   /* kein Git-Baum (Tarball): dann ist auch nichts verfolgt */
 }
-for (const pfad of ["ios/App/App/public", "android/app/src/main/assets/public", "capacitor.config.json\n"]) {
-  if (pfad.startsWith("capacitor")) continue;
+for (const pfad of ["ios/App/App/public", "android/app/src/main/assets/public"]) {
   pruefe(!verfolgt.includes(pfad), `${pfad} liegt im Repo — die kopierte Web-Ausgabe entsteht bei \`cap sync\` und waere hier ein zweiter, veralteter Stand.`);
 }
 

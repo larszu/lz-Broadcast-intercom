@@ -20,7 +20,8 @@ on:
       - 'capacitor.config.json'
       - 'package.json'
       - 'package-lock.json'
-      - 'scripts/app-check.mjs'
+      - 'scripts/app-*'
+      - 'scripts/android-*'
       - '.github/workflows/android.yml'
   push:
     branches: [main]
@@ -30,7 +31,8 @@ on:
       - 'capacitor.config.json'
       - 'package.json'
       - 'package-lock.json'
-      - 'scripts/app-check.mjs'
+      - 'scripts/app-*'
+      - 'scripts/android-*'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -84,6 +86,17 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
+
+      # Dass die App startet, beweist nicht, dass sie den Kern erreicht.
+      - name: Kern starten
+        run: |
+          MOCK_DEVICES=1 INTERCOM_MDNS=0 INTERCOM_DATA_DIR="$RUNNER_TEMP/kern" INTERCOM_ADMIN_PASSWORD=check-admin-password \
+            nohup node apps/server/dist/index.js > "$RUNNER_TEMP/kern.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -skf --max-time 2 https://127.0.0.1:4443/api/state >/dev/null; then echo "Kern bereit"; exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/kern.log"; exit 1
 
       - name: Emulator starten und App pruefen
         uses: reactivecircus/android-emulator-runner@v2
