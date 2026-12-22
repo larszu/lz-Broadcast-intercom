@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DIRECT_TALK_PREFIX, isTranscribed, type CoreState, type MediaStatus } from "@broadcast/shared";
 import { Mic, Settings } from "lucide-react";
@@ -7,6 +8,7 @@ import { PttSlider } from "./PttSlider";
 import { useWebRtcAudio } from "../hooks/useWebRtcAudio";
 import type { MediaMessage } from "../hooks/useIntercomStore";
 import { mikrofonPegel } from "../lib/audio";
+import { istNativeHuelle, kernUrl, setzeKernBasis } from "../lib/kern";
 
 function describeMicError(error: unknown, t: Strings): string {
   if (error && typeof error === "object" && "name" in error) {
@@ -99,7 +101,7 @@ export function PhoneClient({ state, sendWs, connected, connection, mediaStatus,
   useEffect(() => {
     if (isSecureContext) return;
     let abgebrochen = false;
-    fetch("/api/network/hosts")
+    fetch(kernUrl("/api/network/hosts"))
       .then((r) => r.json())
       .then((d: { tlsPort?: number | null }) => {
         if (!abgebrochen && typeof d?.tlsPort === "number") setTlsPort(d.tlsPort);
@@ -524,6 +526,19 @@ export function PhoneClient({ state, sendWs, connected, connection, mediaStatus,
             <p className="phoneSetupHint">{t.setupConnecting}</p>
           )}
           <button className="phoneSetupBtn" onClick={handleSetupConfirm}>{t.setupContinue}</button>
+          {/* Nur in der App: dort ist die Anlage eine Wahl, im Browser die
+              Herkunft der Seite. Wer das Haus wechselt, wechselt hier. */}
+          {istNativeHuelle() && (
+            <button
+              className="phoneSetupWechsel"
+              onClick={() => {
+                setzeKernBasis("");
+                window.location.reload();
+              }}
+            >
+              {t.connectChange}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -576,7 +591,7 @@ export function PhoneClient({ state, sendWs, connected, connection, mediaStatus,
               className={`phoneChannelCard ${selected ? "selected" : ""}`}
               onClick={() => setActiveChannel(ch.id)}
               onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setActiveChannel(ch.id)}
-              style={{ borderLeftColor: ch.color }}
+              style={{ "--kanal": ch.color } as CSSProperties}
             >
               <div className="phoneChannelTop">
                 <strong>{ch.name}</strong>
