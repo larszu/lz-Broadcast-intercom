@@ -21,8 +21,7 @@ exception covers the local network only (`NSAllowsLocalNetworking`). Android
 cannot express address ranges, so there it covers every address
 (`network_security_config.xml`); the app only talks to the core that was
 entered. Plain text also means what it says: whoever can read the production
-network can read the signalling. Audio over WebRTC is encrypted, the PCM
-fallback is not.
+network can read the signalling. The audio itself is WebRTC and encrypted.
 
 | | Browser beltpack | App |
 |---|---|---|

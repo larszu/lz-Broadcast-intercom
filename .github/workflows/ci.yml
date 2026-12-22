@@ -96,11 +96,9 @@ jobs:
       - name: Konfiguration wird atomar geschrieben
         run: npm run config:check
 
-      # Softclient und PhoneClient sind zwei Ansichten derselben App am
-      # selben Kern und rechneten den Mikrofon-Pegel mit ZWEI verschiedenen
-      # Formeln, beide als „%" auf demselben Balken. Der Softclient
-      # vergleicht seine VOX-Schwelle gegen diese Zahl.
-      - name: Mikrofon-Pegel und PCM kommen aus einer Rechnung
+      # Zwei Ansichten rechneten den Mikrofon-Pegel einmal mit ZWEI
+      # verschiedenen Formeln, beide als „%" auf demselben Balken.
+      - name: Mikrofon-Pegel kommt aus einer Rechnung
         run: npm run audio:check
 
       # Der Plan-Import schreibt SPRECHBERECHTIGUNGEN. Sein Vertrag prueft

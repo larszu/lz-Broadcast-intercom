@@ -1,6 +1,6 @@
 /*
   Der Weg durch die App, gefahren IN ihrer WebView: Adresse eingeben,
-  verbinden, einrichten, online, Mikrofon.
+  verbinden, einrichten, online, Mikrofon, Tonweg.
 
   WARUM: Dass die App startet, beweist nicht, dass sie den Kern erreicht.
   Mixed Content (Android), ATS (iOS) und das selbst ausgestellte Zertifikat
@@ -23,6 +23,14 @@
     }
     throw new Error(`${was} nach ${ms / 1000} s nicht erreicht; Seite: ${document.body.innerText.slice(0, 300).replace(/\s+/g, " ")}`);
   };
+  const wege = [];
+  const Original = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends Original {
+    constructor(...a) {
+      super(...a);
+      wege.push(this);
+    }
+  };
   try {
     const feld = await warte("Verbindungsschritt", () => document.querySelector(".phoneSetupInput[inputmode=url]"));
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(feld, window.__lziAdresse);
@@ -36,12 +44,12 @@
     await warte("Online", () => document.querySelector(".phoneConn.on"));
     await warte("Kanaele", () => document.querySelectorAll(".phoneChannelCard").length > 0);
     melde(`online, ${document.querySelectorAll(".phoneChannelCard").length} Kanaele`);
-    const strom = await Promise.race([
-      navigator.mediaDevices.getUserMedia({ audio: true }),
-      new Promise((_, nein) => setTimeout(() => nein(new Error("Mikrofon: keine Antwort nach 20 s")), 20000)),
-    ]);
-    melde(`Mikrofon ${strom.getAudioTracks()[0].readyState}`);
-    strom.getTracks().forEach((t) => t.stop());
+    // Der Knopf des Beltpacks, nicht getUserMedia von hier: danach baut die
+    // Oberflaeche den Sendeweg auf. "connected" heisst, dass ICE und DTLS zum
+    // Medienport des Kerns stehen -- der einzige Tonweg, den es gibt.
+    document.querySelector(".phoneMicEnableBtn").click();
+    await warte("Tonweg", () => wege.some((w) => w.connectionState === "connected"), 40000);
+    melde("Mikrofon offen, Tonweg steht");
     melde("FERTIG ok");
   } catch (e) {
     melde(`FERTIG fehler: ${e && e.message ? e.message : e}`);

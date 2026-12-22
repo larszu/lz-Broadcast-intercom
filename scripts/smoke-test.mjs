@@ -340,9 +340,9 @@ async function run() {
 	rws.close();
 	await api("DELETE", "/api/devices/web-smokerv");
 
-	// ── Media engine (Opus over WebRTC, or the PCM fallback) ──
+	// ── Media engine (Opus over WebRTC) ──
 	const media = await api("GET", "/api/media/status");
-	check("GET /api/media/status names the audio path", ["mediasoup", "ws-pcm"].includes(media.json?.engine), JSON.stringify(media.json));
+	check("the core has audio", media.json?.engine === "mediasoup", JSON.stringify(media.json));
 	const mws = await wsOpen();
 	const ask = (requestId, method, data) => {
 		mws.send(JSON.stringify({ type: "media_request", payload: { requestId, method, data } }));
@@ -418,7 +418,8 @@ async function run() {
 	check("control key is issued once in clear", /^([a-z2-9]{5}-){4}[a-z2-9]{5}$/.test(controlKey || ""));
 	check("Companion with the key may press", (await anon("POST", "/api/control/action", { action: "emergency_stop" }, { "x-api-key": controlKey })).status === 200);
 	check("a wrong key may not", (await anon("POST", "/api/control/action", { action: "emergency_stop" }, { "x-api-key": "aaaaa-aaaaa-aaaaa-aaaaa-aaaaa" })).status === 401);
-	// Another program announces with the same key: on a channel, to a listener without WebRTC.
+	// Another program announces with the same key. That it is heard, and when,
+	// is checked with real browsers (test:browser).
 	const announce = async (query, body = toneWav(400)) => {
 		const res = await plainFetch(`${BASE}/api/announce?${query}`, { method: "POST", headers: { Authorization: `Bearer ${controlKey}`, "Content-Type": "audio/wav" }, body });
 		return { status: res.status, json: await res.json().catch(() => null) };
@@ -430,11 +431,9 @@ async function run() {
 	check("the voice is a station in the state", (await api("GET", "/api/state")).json?.devices?.["auto-director"]?.virtual === true);
 	const rule = (await api("POST", "/api/automation/rules", { keyword: "standby", action: { kind: "osc", host: "127.0.0.1", port: 9, address: "/smoke" } })).json?.rule;
 	const aws = await wsOpen();
-	const chunks = [];
 	const seen = { talk: false, line: false };
 	aws.on("message", (raw) => {
 		const m = JSON.parse(raw.toString());
-		if (m.type === "audio_chunk" && m.payload.fromDeviceId === "auto-director") chunks.push(m.payload);
 		if (m.type === "state" && m.payload.devices?.["auto-director"]?.talkChannelId === "ch3") seen.talk = true;
 		if (m.type === "event" && m.payload.type === "transcript" && m.payload.message === "[AUDIO] Auto director: Camera 2 standby") seen.line = true;
 	});
@@ -451,8 +450,6 @@ async function run() {
 	const said = await announce(`channel=audio&text=${encodeURIComponent("Camera 2 standby")}`);
 	check("announcement → 202 { id, durationMs }", said.status === 202 && said.json?.durationMs === 400 && typeof said.json?.id === "string", JSON.stringify(said.json));
 	await new Promise((r) => setTimeout(r, 900));
-	const heardBytes = chunks.reduce((sum, c) => sum + Buffer.from(c.audio, "base64").length, 0);
-	check("a listener without WebRTC hears all of it as PCM", heardBytes === toneWav(400).length - 44 && chunks.every((c) => c.sampleRate === 16000 && c.channelId === "ch3"), `${heardBytes} bytes`);
 	check("the voice is shown talking, and its sentence is in the transcript", seen.talk && seen.line, JSON.stringify(seen));
 	const later = (await api("GET", "/api/state")).json;
 	check("the voice is silent afterwards", !later?.devices?.["auto-director"]?.talkChannelId);

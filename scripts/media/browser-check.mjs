@@ -210,19 +210,13 @@ try {
 	await new Promise((resolve) => ws.on("open", resolve));
 	ws.send(JSON.stringify({ type: "set_listen", payload: { id: b.deviceId, channelIds: [channelId] } }));
 
-	// A third station without WebRTC: the core decodes A's Opus for it.
-	const pcmChunk = new Promise((resolve) => {
-		ws.on("message", (raw) => {
-			const message = JSON.parse(raw.toString());
-			if (message.type === "audio_chunk" && message.payload.fromDeviceId === a.deviceId) resolve(message.payload);
-		});
-	});
-	ws.send(JSON.stringify({ type: "register_device", payload: { id: "web-rtccheck-c", label: "PCM only", transport: "wifi", channelIds: [channelId] } }));
-	ws.send(JSON.stringify({ type: "set_listen", payload: { id: "web-rtccheck-c", channelIds: [channelId] } }));
-	const chunk = await Promise.race([pcmChunk, sleep(8000).then(() => null)]);
-	const pcm = chunk ? Buffer.from(chunk.audio, "base64") : Buffer.alloc(0);
-	check("a station without WebRTC gets the talk as 16 kHz PCM", chunk?.sampleRate === 16000 && pcm.length === 640, JSON.stringify({ rate: chunk?.sampleRate, bytes: pcm.length }));
-	check("A is listened in on only as long as needed", (await station(a.deviceId)).tapped === true);
+	check("the core does not listen in on A unless A is transcribed", (await station(a.deviceId)).tapped === false);
+	ws.send(JSON.stringify({ type: "set_transcription_channels", payload: { id: a.deviceId, channelIds: [channelId] } }));
+	await api("PATCH", "/api/transcription/settings", { enabled: true });
+	await until("the core to listen in", async () => (await station(a.deviceId))?.tapped === true);
+	await api("PATCH", "/api/transcription/settings", { enabled: false });
+	await until("the core to stop listening in", async () => (await station(a.deviceId))?.tapped === false);
+	check("…only while transcription is on, also in the middle of a talk", true);
 
 	await until("B to consume A", async () => (await station(b.deviceId))?.consuming.length === 1);
 	const heard = await until("audio at B", async () => {
