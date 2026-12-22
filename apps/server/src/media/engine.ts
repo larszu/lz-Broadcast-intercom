@@ -405,6 +405,9 @@ export class MediaEngine {
 			// Silent. Consumers stay: nothing flows while the producer is paused,
 			// and the next talk to the same listeners starts without a round trip.
 			if (!producer.paused) await producer.pause();
+			// mediasoup hands over packets one turn later than answers: without
+			// this the recognizer misses the last ones of the sentence.
+			if (this.taps.has(producer.id)) await new Promise(setImmediate);
 			this.untap(deviceId, producer.id);
 			return;
 		}

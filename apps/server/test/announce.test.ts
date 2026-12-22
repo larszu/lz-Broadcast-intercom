@@ -13,6 +13,7 @@ import {
 	ANNOUNCE_HOLD_MS,
 	ANNOUNCE_MAX_BYTES,
 	ANNOUNCE_MAX_WAITING,
+	LISTENERS_WAIT_MS,
 	Announcer,
 	AnnounceError,
 	announceTargets,
@@ -437,7 +438,7 @@ test("Opus: the sentence passes the router, only for its listeners, and waits fo
 	const state = system({ channelIds: ["ch2"], allowPeople: true });
 	const packets: Array<{ data: Buffer; at: number }> = [];
 	const told: string[] = [];
-	let opened = 0;
+	let opened = Infinity;
 	const started = await startMediaEngine({
 		listenIps: ["127.0.0.1"],
 		port,
@@ -462,17 +463,21 @@ test("Opus: the sentence passes the router, only for its listeners, and waits fo
 	const { announcer, log } = voice(state, engine);
 	announcer.prepare();
 
-	let previous: { data: Buffer; at: number } | undefined;
+	let previous: { asked: number; heard: number; timestamp: number } | undefined;
 	for (const rate of [16000, 24000, 48000]) {
 		packets.length = 0;
 		log.length = 0;
+		// Long enough that a clock standing still in the silence shows on a busy machine too.
+		if (previous) await sleep(300);
 		const asked = performance.now();
-		const cold = opened === 0;
+		const cold = opened === Infinity;
 		announcer.add("ch2", "normal", speech(1000, rate));
 		await until("the end", () => log.includes("off"));
-		await sleep(50);
+		// The last ones may still be on their way back from the worker.
+		await until("every packet", () => packets.length >= 50);
+		await engine.sync();
 		assert.equal(packets.length, 50, `${rate} Hz: every 20 ms packet arrives`);
-		if (cold) assert.ok(packets[0].at >= opened, "not a word before the listener is there");
+		if (cold) assert.ok(packets[0].at >= Math.min(opened, asked + LISTENERS_WAIT_MS), "not a word before the listener is there, or the wait for it is over");
 		t.diagnostic(`${rate} Hz, ${cold ? "listener opens first (60 ms)" : "listener ready"}: first packet after ${(packets[0].at - asked).toFixed(1)} ms`);
 
 		const decoders = new OpusDecoders();
@@ -494,13 +499,19 @@ test("Opus: the sentence passes the router, only for its listeners, and waits fo
 		assert.ok(Math.abs(hz - 440) < 10, `${rate} Hz: still 440 Hz (${hz.toFixed(1)})`);
 		const sequence = packets.map(({ data }) => data.readUInt16BE(2));
 		assert.ok(sequence.every((value, index) => index === 0 || value === ((sequence[index - 1] + 1) & 0xffff)), "no gap");
+		const now = { asked, heard: packets[0].at, timestamp: packets[0].data.readUInt32BE(4) };
 		if (previous) {
 			// A clock that gains on the wall clock adds delay with every sentence.
-			const byClock = ((packets[0].data.readUInt32BE(4) - previous.data.readUInt32BE(4)) >>> 0) / 48;
-			const byWall = packets[0].at - previous.at;
-			assert.ok(Math.abs(byClock - byWall) < 15, `the RTP clock follows the silence (${byClock.toFixed(1)} and ${byWall.toFixed(1)} ms)`);
+			// Each sentence began between being asked for and being heard, so the
+			// distance between two has bounds that hold at any load.
+			const byClock = ((now.timestamp - previous.timestamp) >>> 0) / 48;
+			const [least, most] = [now.asked - previous.heard, now.heard - previous.asked];
+			assert.ok(
+				byClock > least - 1 && byClock < most + 1,
+				`the RTP clock follows the silence (${byClock.toFixed(1)} ms, possible are ${least.toFixed(1)} to ${most.toFixed(1)})`,
+			);
 		}
-		previous = packets.at(-1);
+		previous = now;
 	}
 	assert.deepEqual(told, ["a media_producer"], "c is not on the channel; a second sentence needs no new round trip");
 
