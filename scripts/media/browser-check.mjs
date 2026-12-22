@@ -259,7 +259,9 @@ try {
 		} });
 	})()`);
 	await api("PATCH", "/api/automation/announcer", { channelIds: ["ch3"], allowPeople: true });
-	await api("PATCH", `/api/devices/${b.deviceId}/user`, { userId: "user-admin" });
+	// A person of its own: what the show's users may hear is not known here.
+	await api("POST", "/api/users", { id: "user-rtccheck", name: "RTC check", role: "admin" });
+	await api("PATCH", `/api/devices/${b.deviceId}/user`, { userId: "user-rtccheck" });
 	ws.send(JSON.stringify({ type: "set_listen", payload: { id: b.deviceId, channelIds: ["ch3"] } }));
 	await sleep(300);
 	const announce = async (target, body) => {
@@ -278,12 +280,13 @@ try {
 		await sleep(700);
 	}
 	check(`…and from then on after ${warm.join(", ")} ms`, warm.every((ms) => ms < 500));
-	const toPerson = announce("user=user-admin", toneWav(1500, 48000));
+	const toPerson = announce("user=user-rtccheck", toneWav(1500, 48000));
 	const banner = await until("the name on the beltpack", () => b.evaluate(`document.querySelector(".phoneDirectTalk")?.textContent || ""`));
 	check("a word to one person names the speaker on the beltpack", banner === "Auto director talks to you" || banner === "Auto director spricht mit dir", banner);
 	check(`…and is heard, on a new target after ${await toPerson} ms`, true);
 	await until("the banner to go", () => b.evaluate(`!document.querySelector(".phoneDirectTalk")`));
 	await api("PATCH", "/api/automation/announcer", { channelIds: [], allowPeople: false });
+	await api("DELETE", "/api/users/user-rtccheck");
 
 	// ── Programme feed from a browser: camera and microphone ──
 	const created = await api("POST", "/api/feeds", { name: "Check PGM" });
