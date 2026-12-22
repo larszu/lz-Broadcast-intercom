@@ -19,6 +19,7 @@ import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { attachTalktomeCompat } from "./compat/talktome.js";
 import { AdminStore, attachAdmin } from "./auth.js";
 import { announceCore } from "./discovery.js";
+import { Presence } from "./presence.js";
 import { AnnounceError, Announcer, announcerFromBody, attachAnnounce, syncAnnouncerDevice } from "./announce.js";
 import { TRANSCRIPT_FORMATS, TranscriptLog, type TranscriptFormat } from "./transcriptLog.js";
 import {
@@ -558,7 +559,7 @@ async function saveConfig(configName?: string): Promise<void> {
 	// ATOMAR, nicht direkt: ein Absturz waehrend des Schreibens hinterliess
 	// vorher eine halbe Datei, und der Kern startete danach nicht mehr.
 	// Siehe `configStore.ts` fuer den ganzen Befund.
-	await atomicWrite(configFilePath(target), JSON.stringify(state, null, 2));
+	await atomicWrite(configFilePath(target), JSON.stringify({ ...state, sessions: {}, presence: undefined }, null, 2));
 }
 
 async function loadConfig(configName: string): Promise<CoreState> {
@@ -678,7 +679,11 @@ function emit(message: ServerMessage): void {
 	});
 }
 
+/** Connected here, or over the talktome protocol, or sending heartbeats. */
+const presence = new Presence((deviceId) => mediaNotifiers.has(deviceId) || [...wsDeviceMap.values()].includes(deviceId));
+
 function emitState(): void {
+	state.presence = presence.of(state.devices, now());
 	emit({ type: "state", payload: state });
 	// Every state change passes here, so this is where the media engine
 	// learns who talks to whom now.
@@ -1110,6 +1115,7 @@ function handleMessage(message: ClientMessage): void {
 				return;
 			}
 			device.lastSeenAt = now();
+			presence.beat(device.id, device.lastSeenAt);
 			device.battery = { ...device.battery, ...message.payload.battery };
 			device.network = { ...device.network, ...message.payload.network };
 			emitEvent("heartbeat", `Heartbeat ${device.label} (${device.transport})`);
@@ -1389,19 +1395,10 @@ talktomeCompat.attach(server);
 
 // ─── Announcements from other programs (auto director, show control) ─────────
 
-/** A station that can be on air: connected, or sending heartbeats. */
-function stationPresent(deviceId: string): boolean {
-	return (
-		mediaNotifiers.has(deviceId) ||
-		[...wsDeviceMap.values()].includes(deviceId) ||
-		now() - (state.devices[deviceId]?.lastSeenAt ?? 0) < 10_000
-	);
-}
-
 announcer = new Announcer({
 	state: () => state,
 	engine: () => mediaEngine,
-	present: stationPresent,
+	present: (deviceId) => presence.online(deviceId, now()),
 	talk: (talkChannelId) => {
 		const device = ensureDevice(ANNOUNCER_DEVICE_ID);
 		if (!device) return;
@@ -2459,11 +2456,36 @@ wss.on("connection", (ws) => {
 		// A station that reconnected already lives on another socket: keep its media.
 		if (deviceId && ![...wsDeviceMap.values()].includes(deviceId)) {
 			void mediaEngine?.removePeer(deviceId);
+			presence.left(deviceId);
+			const device = state.devices[deviceId];
+			if (device) device.lastSeenAt = now();
+			releaseTalkOfLost(deviceId);
 		}
 		delete state.sessions[sessionId];
 		broadcastState();
 	});
 });
+
+/**
+ * A station that vanished while talking held its channel until someone pressed
+ * its key again: shown as talking, and announcements waited for it. A short
+ * dropout keeps the talk — the beltpack is back before this runs.
+ */
+const LOST_TALK_MS = 5000;
+
+function releaseTalkOfLost(deviceId: string): void {
+	setTimeout(() => {
+		const device = state.devices[deviceId];
+		if (!device?.talkChannelId || presence.online(deviceId, now())) return;
+		emitEvent("system", `${device.label} lost its connection while talking — talk ended`);
+		handleMessage({ type: "set_talk", payload: { id: deviceId, channelId: device.talkChannelId, active: false } });
+	}, LOST_TALK_MS).unref();
+}
+
+// A heartbeat that does not come is no message: look for it.
+setInterval(() => {
+	if (presence.stale(state.presence, state.devices, now())) broadcastState();
+}, 2000).unref();
 
 function startMockEnvironment(): void {
 	handleMessage({

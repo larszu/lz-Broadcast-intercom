@@ -1,5 +1,7 @@
 // Integration harness: drive the real module logic against a live intercom core.
 // Mocks the Companion InstanceBase surface the module actually uses.
+import { once } from 'node:events'
+import WebSocket from 'ws'
 import { IntercomConnection } from '../src/api.js'
 import { getActions } from '../src/actions.js'
 import { getFeedbacks } from '../src/feedbacks.js'
@@ -96,7 +98,11 @@ async function main() {
 		channelIds: ['ch1', 'ch2'],
 	})
 
+	// The module signs in like in Companion: with the control key, not as admin.
 	const inst = new FakeInstance()
+	const issued = await api('POST', '/api/admin/control-key')
+	check('the admin gets a control key', Boolean(issued.json?.key), JSON.stringify(issued))
+	inst.config.apiKey = issued.json?.key
 	inst.connection = new IntercomConnection(inst)
 	inst.connection.start()
 
@@ -160,7 +166,19 @@ async function main() {
 	// 8. connection_ok feedback.
 	check('connection_ok feedback true', feedbacks.connection_ok.callback() === true)
 
+	// 9. Online means connected to the core, not "exists".
+	check('a device nobody has connected is offline', feedbacks.device_offline.callback({ options: { device: 'bp-comp-1' } }) === true)
+	const station = new WebSocket(`ws://${HOST}:${PORT}/ws`)
+	await once(station, 'open')
+	station.send(JSON.stringify({ type: 'register_device', payload: { id: 'bp-comp-1', label: 'Companion Test BP', transport: 'ethernet', channelIds: ['ch1', 'ch2'] } }))
+	await waitFor(() => getVariableValues(inst).device_bp_comp_1_online === 'yes')
+	check('device_offline feedback false once it is connected', feedbacks.device_offline.callback({ options: { device: 'bp-comp-1' } }) === false)
+	station.close()
+	await waitFor(() => getVariableValues(inst).device_bp_comp_1_online === 'no')
+	check('…and true again when the connection closes', feedbacks.device_offline.callback({ options: { device: 'bp-comp-1' } }) === true)
+
 	// Cleanup.
+	await api('DELETE', '/api/admin/control-key')
 	await api('DELETE', '/api/devices/bp-comp-1')
 	inst.connection.stop()
 

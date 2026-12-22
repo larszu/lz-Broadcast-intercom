@@ -176,6 +176,17 @@ jobs:
       - name: talktome-Protokoll (Stellvertreter des Headless-Panels)
         run: npm run test:compat
 
+      # Das Companion-Modul selbst, mit Steuerschluessel gegen den laufenden
+      # Kern — bis hierher startete diesen Lauf nur, wer daran dachte.
+      - name: Companion-Modul gegen den Kern
+        working-directory: companion-module
+        env:
+          ADMIN_PASSWORD: check-admin-password
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          node test/integration.mjs
+
       # Zwei echte Browser-Beltpacks (Chrome des Runners, Kunst-Mikrofon)
       # sprechen ueber WebRTC durch den laufenden Kern. Gelesen wird die
       # WebRTC-Statistik der Browser selbst: Ton kommt an, nichts verlaesst

@@ -211,6 +211,11 @@ export class IntercomConnection {
 		return this.state?.devices?.[id]
 	}
 
+	/** Whether the station is there right now. Cores before 0.4 do not say. */
+	online(device) {
+		return this.state?.presence?.[device.id]?.online ?? device.network?.online !== false
+	}
+
 	/** Current emergency state, derived from the most recent emergency system event. */
 	emergencyActive() {
 		const events = this.state?.events || []

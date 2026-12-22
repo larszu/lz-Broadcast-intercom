@@ -35,6 +35,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Admin sign-in** — setup, users, keys and every other change need the admin. The password is set at first start (there is no default; at least 10 characters), the session is an HttpOnly cookie for twelve hours. The first start also shows where the core is reachable and takes the first partylines. Reading the state and the beltpacks' own WebSocket stay open: beltpacks come in by invite link. Bitfocus Companion gets a **control key** (Setup → Settings & Logs) that may press keys, load a show and make the [announcements](#announcements-from-another-program) the admin has allowed — nothing else
 - **Found without an address** — the core announces itself by mDNS as `_lzintercom._tcp` with its HTTPS port, media port and certificate fingerprint
 - **Device Manager** — hardware beltpacks (Ethernet/DECT/WiFi) with full config; browser beltpacks via invite link, which the admin can **revoke** (removed and refused until restored; the phone says so and reconnects by itself once restored)
+- **Online means connected** — monitor, device list and Companion show the same: a station is online while it holds its connection (or keeps sending heartbeats) and offline as soon as that ends. One that vanishes while talking is released after five seconds; a short dropout keeps the talk
 - **Companion / Stream Deck control** — REST control endpoint plus a ready-to-use [Bitfocus Companion module](companion-module/) (`companion-module/`)
 - **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks until *Clear transcript*
 - **Keyword rules** (Setup → Automation) — a word or phrase in a transcript line sends an **OSC** message (UDP; address, then text, channel, speaker, keyword as strings) or a **webhook** (POST JSON), optionally only for one channel; whole words only, at most once per second per rule, a *Test* button sends a sample line. Stored in the show config; REST under `/api/automation/rules`
@@ -492,7 +493,8 @@ npm run library:check       # facet round trip, no project data, sync, offline c
 ```
 
 The Companion module has its own end-to-end test that drives the real module
-logic against a running core — see [`companion-module/`](companion-module/).
+logic against a running core, signed in with a control key; CI runs it too — see
+[`companion-module/`](companion-module/).
 
 The README pictures are taken the same way — headless Chrome against a running
 core, demo show seeded, always the same sizes:

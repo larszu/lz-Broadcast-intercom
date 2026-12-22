@@ -153,7 +153,23 @@ async function run() {
 
 	ws.send(JSON.stringify({ type: "direct_call", payload: { fromDeviceId: "ws-smoke-1", toUserId: "user-smoke" } }));
 	check("WS direct_call opens temp channel", Boolean(await nextMsg(ws, (m) => m.type === "temp_channel_opened" || (m.type === "state" && m.payload?.temporaryChannels?.length > 0), 4000).catch(() => null)));
+
+	// ── Who is there: connected without heartbeats, gone when the socket closes ──
+	const online = async (id) => (await api("GET", "/api/state")).json?.presence?.[id]?.online;
+	await api("POST", "/api/devices", { id: "smoke-paper", label: "Never connected" });
+	check("a connected station is online without heartbeats", (await online("ws-smoke-1")) === true);
+	check("a device that was only typed in is offline", (await online("smoke-paper")) === false);
+	await api("DELETE", "/api/devices/smoke-paper");
+	await api("PATCH", "/api/devices/ws-smoke-1/user", { userId: "" });
+	ws.send(JSON.stringify({ type: "set_talk", payload: { id: "ws-smoke-1", channelId: "ch1", active: true } }));
+	await new Promise((r) => setTimeout(r, 200));
 	ws.close();
+	await new Promise((r) => setTimeout(r, 300));
+	const lost = (await api("GET", "/api/state")).json;
+	check("a closed connection is offline at once", lost?.presence?.["ws-smoke-1"]?.online === false);
+	check("…and a short dropout does not end the talk", lost?.devices?.["ws-smoke-1"]?.talkChannelId === "ch1", JSON.stringify(lost?.devices?.["ws-smoke-1"]?.talkChannelId));
+	await new Promise((r) => setTimeout(r, 5500));
+	check("a station that stays away no longer talks", !(await api("GET", "/api/state")).json?.devices?.["ws-smoke-1"]?.talkChannelId);
 
 	// ── Intercom-Plan aus dem AV-Planner (B-41.2) ──
 	// Der Plan bringt eine Konferenz mit, die es schon gibt ("DIR", hier klein
