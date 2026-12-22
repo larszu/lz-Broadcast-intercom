@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useLang, type Lang } from "../i18n";
 import { DeviceLibrarySettings } from "./DeviceLibrarySettings";
+import { UpdateButton } from "./DesktopUpdate";
 import hauptlogo from "../assets/brand/lzm_hauptlogo_offwhite.svg";
 
 export function HostSettings() {
@@ -53,6 +54,7 @@ export function HostSettings() {
         <img className="aboutLogo" src={hauptlogo} alt={t.aboutCompany} />
         <p className="aboutLine">{t.appTitle}</p>
         <p className="aboutLine muted">{t.aboutVersion} {__APP_VERSION__}</p>
+        <UpdateButton />
         <p className="aboutLine muted">{t.aboutCompany}</p>
         <p className="aboutLine"><a className="licencesLink" href="/open-source-licenses.txt" target="_blank" rel="noreferrer">{t.aboutLicences}</a></p>
       </div>

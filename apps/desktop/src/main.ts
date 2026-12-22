@@ -9,9 +9,10 @@
 // deshalb MUSS sie ueber HTTP von derselben Origin wie die API kommen — ein
 // `file://`-Fenster wuerde /api und /ws ins Leere laufen lassen. Andere Geraete
 // im selben Netz erreichen denselben Kern weiterhin ueber die LAN-Adresse.
-import { app, BrowserWindow, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, safeStorage, shell, utilityProcess, type UtilityProcess } from "electron";
 import path from "node:path";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { setUpUpdates } from "./updatesElectron";
 
 // userData leitet Electron aus dem productName ab. Seit der Umbenennung in
 // „LZ Broadcast Intercom" zeigt es sonst auf einen leeren Ordner: Konfigurationen,
@@ -161,7 +162,31 @@ function createWindow(): void {
 	});
 }
 
+/** The usual menu plus "Check for updates…" (app menu on macOS, Help elsewhere). */
+function setMenu(openUpdates: () => void): void {
+	const mac = process.platform === "darwin";
+	const check: Electron.MenuItemConstructorOptions = {
+		label: app.getLocale().startsWith("de") ? "Auf Updates prüfen …" : "Check for updates…",
+		click: openUpdates,
+	};
+	const appMenu: Electron.MenuItemConstructorOptions = {
+		label: app.name,
+		submenu: [
+			{ role: "about" }, check, { type: "separator" },
+			{ role: "services" }, { type: "separator" },
+			{ role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" },
+			{ role: "quit" },
+		],
+	};
+	Menu.setApplicationMenu(Menu.buildFromTemplate([
+		...(mac ? [appMenu] : []),
+		{ role: "fileMenu" }, { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
+		...(mac ? [] : [{ role: "help", submenu: [check] } satisfies Electron.MenuItemConstructorOptions]),
+	]));
+}
+
 app.whenReady().then(async () => {
+	setMenu(setUpUpdates(() => mainWindow, vomFenster));
 	startServer();
 	try {
 		await waitForServer(READY_URL, 30000);

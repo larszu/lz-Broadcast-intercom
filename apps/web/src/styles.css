@@ -471,6 +471,9 @@ input[type="range"]:disabled {
 .wizardReopenHint { font-size: 12px; margin-top: 12px !important; color: var(--text3) !important; }
 .wizardFooter { padding: 16px 24px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
 .wizardNavRight { display: flex; gap: 8px; }
+.wizardBody p.statusWarn { color: var(--warning); }
+.updateNotes { margin: 12px 0; padding: 12px; max-height: 200px; overflow-y: auto; background: var(--bg3); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.updateProgress { margin-top: 16px; }
 
 /* ── PHONE CLIENT ──────────────────────────────────────── */
 .phoneSetupWrap { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 16px; background: var(--bg); }
