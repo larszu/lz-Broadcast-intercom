@@ -486,7 +486,13 @@ npm run ios:open            # Xcode
 npm run android:open        # Android Studio
 npm run app:bilder          # icon and splash from favicon.svg
 npm run app:check           # every path to the core goes through kernUrl(), permissions in place
+npm run app:probe           # drive the built UI from a foreign origin with a faked native shell
 ```
+
+`app:probe` is how the app path is tested without a phone: it serves the built UI on its own
+port, fakes `window.Capacitor`, and walks the whole way — connect step, wrong address, right
+address, beltpack online. The dev server hides exactly that difference, because there
+everything is one origin.
 
 The licence guard reads the lockfiles and fails on GPL, AGPL, SSPL, LGPL or an
 unstated licence in what is shipped:

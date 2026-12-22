@@ -52,7 +52,8 @@
     "app:bilder": "node scripts/app-bilder.mjs",
     "ios:open": "cap open ios",
     "android:open": "cap open android",
-    "app:check": "node scripts/app-check.mjs"
+    "app:check": "node scripts/app-check.mjs",
+    "app:probe": "node scripts/app-probe.mjs"
   },
   "devDependencies": {
     "@capacitor/android": "^8.7.1",

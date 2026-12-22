@@ -71,6 +71,20 @@ jobs:
           cd android
           ./gradlew --no-daemon assembleDebug | tail -n 30
 
+      # GEMESSEN am 2026-12-22: Ohne diese Regel meldet der Runner
+      # "hardware acceleration is not available", der Emulator startet mit
+      # `-accel off` und ist nach zehn Minuten noch nicht gebootet — der
+      # Lauf faellt durch, ohne dass an der App etwas falsch waere. /dev/kvm
+      # IST auf ubuntu-latest da, nur nicht fuer den Benutzer des Laufs
+      # freigegeben.
+      - name: KVM freigeben
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
       - name: Emulator starten und App pruefen
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -79,6 +93,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-boot-timeout: 900
           disable-animations: true
           script: |
             mkdir -p android-shots

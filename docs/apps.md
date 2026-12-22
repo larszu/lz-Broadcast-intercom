@@ -36,6 +36,7 @@ npm run ios:open        # opens Xcode
 npm run android:open    # opens Android Studio
 npm run app:bilder      # regenerates icon and splash from favicon.svg
 npm run app:check       # the guard that CI runs
+npm run app:probe       # the app path without a phone (see below)
 ```
 
 `app:sync` is the one command that matters: Capacitor copies `apps/web/dist`
@@ -47,6 +48,16 @@ JDK and no Android SDK. Both are built in CI instead — `.github/workflows/`
 emulator and a simulator, and upload screenshot, log and the debug APK as an
 artifact. The APK installs on any Android phone with "unknown sources"
 allowed; it is a debug build, not a store release.
+
+### Testing it without a phone
+
+`npm run app:probe` serves the built UI on its own port — a *foreign* origin, exactly the app's
+situation — fakes `window.Capacitor` before the first script runs, and walks the whole way against a
+running core: connect step, wrong address (clear answer?), right address (stored?), beltpack online
+with its channels. It writes screenshots and prints the `[lzi-app]` line.
+
+That covers what the dev server cannot: there, page and core share an origin, so an absolute path
+works locally and is dead in the app. `THEME=light` for the light set, `KERN=` for another core.
 
 ## Connecting to a core
 
