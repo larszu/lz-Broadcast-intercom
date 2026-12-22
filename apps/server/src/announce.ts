@@ -110,8 +110,9 @@ export function parseWav(file: Buffer): Speech {
 
 /** Channels the admin can pick: people talk on them. Emergency has its own switch. */
 const pickable = (state: CoreState, id: string) => {
-	const type = state.channels[id]?.type;
-	return type !== undefined && type !== "emergency" && type !== "program";
+	const channel = Object.hasOwn(state.channels, id) ? state.channels[id] : undefined;
+	// Channels from older configs have no type: they are partylines.
+	return channel !== undefined && channel.type !== "emergency" && channel.type !== "program";
 };
 
 export function announcerFromBody(body: any, state: CoreState): AnnouncerSettings {

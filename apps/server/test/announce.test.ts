@@ -220,7 +220,9 @@ test("settings: checked field by field, Program and Emergency cannot be ticked a
 		allowPeople: false,
 		allowEmergency: false,
 	});
-	for (const body of [{ name: "" }, { name: 7 }, { name: "x".repeat(41) }, { channelIds: "ch2" }, { channelIds: ["nope"] }, { channelIds: [PROGRAM] }, { channelIds: [EMERGENCY] }, { allowPeople: "yes" }]) {
+	delete (state.channels.ch1 as Partial<typeof state.channels.ch1>).type;
+	assert.deepEqual(announcerFromBody({ channelIds: ["ch1"] }, state).channelIds, ["ch1"], "a channel from an older config has no type");
+	for (const body of [{ channelIds: ["constructor"] }, { name: "" }, { name: 7 }, { name: "x".repeat(41) }, { channelIds: "ch2" }, { channelIds: ["nope"] }, { channelIds: [PROGRAM] }, { channelIds: [EMERGENCY] }, { allowPeople: "yes" }]) {
 		assert.throws(() => announcerFromBody(body, state), AnnounceError, JSON.stringify(body));
 	}
 });
