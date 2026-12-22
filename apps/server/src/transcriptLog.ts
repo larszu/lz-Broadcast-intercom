@@ -1,11 +1,10 @@
 // The transcript of a show, kept apart from the event list.
 //
-// WHY A SECOND LIST. `state.events` is the live feed for the UI and holds the
-// last 300 events of every kind — heartbeats, assignments, talk. On a busy
-// show the transcript lines scroll out of it within minutes, so an export at
-// the end of the evening would have held the last few minutes and nothing
-// else. This log keeps only transcript lines and operator bookmarks, and far
-// more of them.
+// WHY A SECOND LIST. `state.events` goes to every connected station; what was
+// said on a partyline is only for the admin. It also holds just the last 300
+// events of every kind, so the lines scrolled out of it within minutes. This
+// log keeps only transcript lines and operator bookmarks, and far more of them.
+// The admin's view follows it through `GET /api/transcript/live`.
 //
 // A bookmark is an operator's marker ("cue 34 late", "RF drop on Stage 2")
 // placed in the same timeline as the speech, so the post-show report can put
@@ -14,9 +13,18 @@
 // Nothing stays for good: lines are deleted after the hours the admin chose
 // (`prune`), and they are never written into a show file (`isTranscriptEvent`).
 
-import { TRANSCRIPT_RETENTION_MAX_HOURS, type EventItem, type TranscriptionSettings } from "@broadcast/shared";
+import {
+	TRANSCRIPT_LOG_MAX,
+	TRANSCRIPT_RETENTION_MAX_HOURS,
+	type EventItem,
+	type TranscriptEntry,
+	type TranscriptionSettings,
+	type TranscriptUpdate,
+} from "@broadcast/shared";
 
-/** The event list repeats the transcript for the UI; it is deleted with it. */
+export type { TranscriptEntry };
+
+/** Up to v0.3.0 the event list repeated the transcript; show files may still hold such lines. */
 export const isTranscriptEvent = (event: EventItem): boolean => event.type === "transcript" || event.type === "bookmark";
 
 /** The new settings, or what is wrong with them. */
@@ -30,27 +38,28 @@ export function transcriptionFromBody(body: any, current: TranscriptionSettings)
 	return { enabled, retentionHours };
 }
 
-export interface TranscriptEntry {
-	id: string;
-	ts: number;
-	kind: "line" | "bookmark";
-	channelId?: string;
-	channelName?: string;
-	sender?: string;
-	text: string;
-}
-
-export const TRANSCRIPT_LOG_MAX = 5000;
-
 export class TranscriptLog {
 	private entries: TranscriptEntry[] = [];
+	private readonly followers = new Set<(update: TranscriptUpdate) => void>();
 
 	constructor(private readonly max = TRANSCRIPT_LOG_MAX) {}
 
 	add(entry: TranscriptEntry): TranscriptEntry {
 		this.entries.push(entry);
 		if (this.entries.length > this.max) this.entries.splice(0, this.entries.length - this.max);
+		this.tell({ type: "add", entry });
 		return entry;
+	}
+
+	/** Everything so far, then every change, until the returned function is called. */
+	follow(fn: (update: TranscriptUpdate) => void): () => void {
+		this.followers.add(fn);
+		fn({ type: "all", entries: this.list() });
+		return () => void this.followers.delete(fn);
+	}
+
+	private tell(update: TranscriptUpdate): void {
+		for (const fn of [...this.followers]) fn(update);
 	}
 
 	/** Oldest first. A channel filter keeps bookmarks: they belong to the whole show. */
@@ -61,11 +70,15 @@ export class TranscriptLog {
 
 	/** Deletes everything older than `before`. */
 	prune(before: number): void {
-		this.entries = this.entries.filter((e) => e.ts >= before);
+		const kept = this.entries.filter((e) => e.ts >= before);
+		if (kept.length === this.entries.length) return;
+		this.entries = kept;
+		this.tell({ type: "prune", before });
 	}
 
 	clear(): void {
 		this.entries = [];
+		this.tell({ type: "all", entries: [] });
 	}
 }
 

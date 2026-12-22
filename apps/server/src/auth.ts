@@ -169,7 +169,7 @@ const CONTROL_ACCESS: Array<[string, RegExp]> = [
 	["GET", /^\/api\/announce\/targets$/],
 ];
 /** Reads that show more than the running state. */
-const ADMIN_READS = [/^\/api\/fs\//, /^\/api\/access-keys$/, /^\/api\/transcript$/, /^\/api\/announce\//];
+const ADMIN_READS = [/^\/api\/fs\//, /^\/api\/access-keys$/, /^\/api\/transcript(\/|$)/, /^\/api\/announce\//];
 
 /** The control key comes as `x-api-key` or as a bearer token. */
 function controlKeyOf(req: Request): string | undefined {
