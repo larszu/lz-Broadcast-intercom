@@ -386,6 +386,22 @@ async function run() {
 		check("feed with an open ingest is live with picture", liveRow?.live === true && liveRow?.video === true);
 		check("closing the ingest → ok", (await api("DELETE", `/api/feeds/${feedId}/ingest`)).json?.ok === true);
 		check("feed is no longer live", (await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId)?.live === false);
+
+		const aes67 = (id, body) => api("POST", `/api/feeds/${id}/aes67`, body);
+		const sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=Smoke stream\r\nc=IN IP4 239.69.0.1/32\r\nt=0 0\r\nm=audio 5004 RTP/AVP 98\r\na=rtpmap:98 L24/48000/8\r\n";
+		check("AES67 streams are listed", (await api("GET", "/api/aes67/streams")).json?.enabled === true);
+		check("AES67 on an unknown feed → 404", (await aes67("nope", { sdp })).status === 404);
+		check("a stream nobody announces → 404", (await aes67(feedId, { stream: "nope" })).status === 404);
+		check("an SDP for 96 kHz → 400 with the reason", /48 kHz/.test((await aes67(feedId, { sdp: sdp.replace("48000", "96000") })).json?.error ?? ""));
+		check("a channel the stream does not have → 400", (await aes67(feedId, { sdp, left: 9 })).status === 400);
+		const taken = await aes67(feedId, { sdp, left: 3, right: 4 });
+		check("a pasted SDP becomes the feed's source", taken.json?.feed?.aes67?.name === "Smoke stream" && taken.json.feed.aes67.left === 3, JSON.stringify(taken.json));
+		const waitingRow = (await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId);
+		check("…and is not live while nothing arrives", waitingRow?.live === false && waitingRow?.lostMs === 0, JSON.stringify(waitingRow));
+		check("opening an ingest replaces it", (await api("POST", `/api/feeds/${feedId}/ingest`)).json?.ok === true && !(await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId)?.aes67);
+		await aes67(feedId, { sdp });
+		await api("DELETE", `/api/feeds/${feedId}/ingest`);
+		check("disconnecting forgets the stream", !(await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId)?.aes67);
 	}
 	check("DELETE feed → 200", (await api("DELETE", `/api/feeds/${feedId}`)).status === 200);
 	check("DELETE unknown feed → 404", (await api("DELETE", `/api/feeds/${feedId}`)).status === 404);

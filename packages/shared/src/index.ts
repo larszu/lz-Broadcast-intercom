@@ -498,6 +498,28 @@ export interface ProgramFeed {
   name: string;
   /** Usually the Program system channel. */
   channelId: string;
+  /** The AES67 stream it plays, if that is its source. */
+  aes67?: Aes67Source;
+}
+
+/** An AES67 stream on the network, as its description (SDP) says. */
+export interface Aes67Stream {
+  /** The same for as long as the device keeps the session, also when its address changes. */
+  id: string;
+  name: string;
+  address: string;
+  port: number;
+  payloadType: number;
+  encoding: "L16" | "L24";
+  channels: number;
+  /** Only packets from this address count, where the description says so. */
+  source?: string;
+}
+
+/** A stream and the two of its channels (from 1) that are heard left and right. */
+export interface Aes67Source extends Aes67Stream {
+  left: number;
+  right: number;
 }
 
 export const FEED_PEER_PREFIX = "feed:";
