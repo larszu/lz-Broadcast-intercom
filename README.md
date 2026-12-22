@@ -407,7 +407,9 @@ the packaged app (the app bundle itself is read-only); the core reads
 The header shows the Lars Zumpe Medienproduktion signet (hidden below 640 px);
 **Setup → Settings & Logs → About** shows the logo, app name and version. Brand
 files live in `apps/web/src/assets/brand/`, app icons in `apps/desktop/build/`
-and `apps/web/public/`.
+and `apps/web/public/`. The product icon comes from the icon family in
+[larszu/lz-icons](https://github.com/larszu/lz-icons) (product key
+`lz-broadcast-intercom`) — never redraw it, only copy it over.
 
 ## Testing (headless)
 
