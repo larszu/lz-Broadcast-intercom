@@ -1,5 +1,6 @@
 import type { BeltpackDevice, Channel, CoreState, MatrixRoute } from "@broadcast/shared";
 import { useLang } from "../i18n";
+import { schriftAufKanalfarbe } from "../lib/kanalfarbe";
 
 interface Props {
   state: CoreState;
@@ -51,7 +52,7 @@ export function MatrixView({ state, api }: Props) {
                 channels.map((ch) => (
                   <th key={`${d.id}-${ch.id}`} title={`${d.label} / ${ch.name}`}>
                     <div>{d.label}</div>
-                    <div className="chBadgeTiny" style={{ background: ch.color }}>{ch.name}</div>
+                    <div className="chBadgeTiny" style={{ background: ch.color, color: schriftAufKanalfarbe(ch.color) }}>{ch.name}</div>
                   </th>
                 ))
               ))}

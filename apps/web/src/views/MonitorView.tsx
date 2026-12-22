@@ -3,6 +3,12 @@ import { talkTargetName, type CoreState, type EventItem, type BeltpackDevice } f
 import { TranscriptView } from "./TranscriptView";
 import { useLang } from "../i18n";
 
+/* Das Schild nennt den Weg, auf dem das Beltpack haengt. Bis Dezember 2026
+ stand an jedem DECT-Beltpack „ETH“: die Beschriftung kannte nur zwei
+ Faelle, die Klasse drei. Falsch beschriftet ist schlimmer als gar nicht —
+ wer im Stoerungsfall die Funkstrecke sucht, sucht am falschen Geraet. */
+const TRANSPORT_KUERZEL: Record<string, string> = { ethernet: "ETH", dect: "DECT", wifi: "WiFi" };
+
 
 interface Props {
   state: CoreState;
@@ -85,7 +91,7 @@ export function MonitorView({ state, events, api, onSwitchToSetup }: Props) {
                       <div className="deviceCardHeader">
                         <span className={`onlineDot ${online ? "on" : "off"}`} />
                         <strong className="deviceCardName">{d.label}</strong>
-                        {!d.virtual && <span className={`transportBadge ${d.transport}`}>{d.transport === "wifi" ? "WiFi" : "ETH"}</span>}
+                        {!d.virtual && <span className={`transportBadge ${d.transport}`}>{TRANSPORT_KUERZEL[d.transport] ?? "ETH"}</span>}
                       </div>
 
                       <div className="deviceCardMeta">
