@@ -421,6 +421,9 @@ export class MediaEngine {
 			other?.consumers.delete(producer.id);
 			this.opts.notify(recipientId, { type: "media_producer_closed", payload: { producerId: producer.id } });
 		}
+		// Before anyone is told: a client that asks for the active talkers right
+		// after the announcement got an empty list while this was under way.
+		if (producer.paused) await producer.resume();
 		for (const recipientId of wanted) {
 			if (recipients.get(recipientId) === talk.channelId) continue;
 			// Only stations that can receive are told; the others get it when
@@ -432,7 +435,6 @@ export class MediaEngine {
 				payload: { producerId: producer.id, fromDeviceId: deviceId, channelId: talk.channelId, kind },
 			});
 		}
-		if (producer.paused) await producer.resume();
 	}
 
 	private async tap(deviceId: string, producer: ms.Producer): Promise<void> {
