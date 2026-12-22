@@ -1,14 +1,33 @@
-// Preload der Desktop-Huelle. Reicht dem Fenster genau eine Faehigkeit
-// hinueber: das Token der Geraetebibliothek lesen, schreiben, loeschen. Das
-// Token selbst verschluesselt der Main-Prozess mit `safeStorage`; das Fenster
-// sieht nie mehr als den Klartext, den es ohnehin gerade braucht.
+// Preload der Desktop-Huelle. Reicht dem Fenster genau zwei Faehigkeiten
+// hinueber: das Token der Geraetebibliothek (verschluesselt im Main-Prozess
+// mit `safeStorage`; das Fenster sieht nie mehr als den Klartext, den es
+// ohnehin gerade braucht) und die Updates der App (updates.ts).
 import { contextBridge, ipcRenderer } from "electron";
+import type { DesktopUpdateState } from "@broadcast/shared";
+
+function on<T>(channel: string, handler: (value: T) => void): () => void {
+	const listener = (_e: unknown, value: T) => handler(value);
+	ipcRenderer.on(channel, listener);
+	return () => ipcRenderer.removeListener(channel, listener);
+}
 
 contextBridge.exposeInMainWorld("intercomDesktop", {
 	deviceLibraryToken: {
 		get: (): Promise<string | null> => ipcRenderer.invoke("device-library-token:get"),
 		set: (token: string): Promise<boolean> => ipcRenderer.invoke("device-library-token:set", token),
 		clear: (): Promise<void> => ipcRenderer.invoke("device-library-token:clear"),
+	},
+	updates: {
+		get: (): Promise<DesktopUpdateState> => ipcRenderer.invoke("updates:get"),
+		check: (): Promise<void> => ipcRenderer.invoke("updates:check"),
+		download: (): Promise<void> => ipcRenderer.invoke("updates:download"),
+		cancel: (): Promise<void> => ipcRenderer.invoke("updates:cancel"),
+		install: (): Promise<void> => ipcRenderer.invoke("updates:install"),
+		/** The release page in the browser. */
+		page: (): Promise<void> => ipcRenderer.invoke("updates:page"),
+		onState: (handler: (state: DesktopUpdateState) => void): (() => void) => on("updates:state", handler),
+		/** The menu asks for the update window. */
+		onOpen: (handler: () => void): (() => void) => on("updates:open", handler),
 	},
 });
 

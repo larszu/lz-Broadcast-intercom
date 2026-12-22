@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DIRECT_TALK_PREFIX, isTranscribed, type CoreState, type MediaStatus } from "@broadcast/shared";
+import { Mic, Settings } from "lucide-react";
 import { useLang, type Strings } from "../i18n";
+import { DarstellungSegment } from "./DarstellungSegment";
 import { PttSlider } from "./PttSlider";
 import { useAudioPlayback } from "../hooks/useAudioPlayback";
 import { useWebRtcAudio } from "../hooks/useWebRtcAudio";
@@ -578,11 +580,12 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
       <header className="phoneHeader">
         <h1>{clientLabel}</h1>
         <div className="phoneHeaderRight">
+          <DarstellungSegment klein />
           <button className="phoneSettingsBtn" onClick={() => {
             setSetupName(resolvedLabel);
             setSetupUserId(resolvedUserId);
             setSetupDone(false);
-          }} title={t.settings}>⚙</button>
+          }} title={t.settings} aria-label={t.settings}><Settings size={18} strokeWidth={1.75} aria-hidden="true" /></button>
           {rtc.videoAvailable && (
             <button className="phoneSettingsBtn phoneVideoBtn" onClick={() => setShowVideo((on) => !on)}>
               {showVideo ? t.feedVideoHide : t.feedVideoShow}
@@ -679,7 +682,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
           ) : (
             <>
               <div className="micMeter">
-                <span>🎤</span>
+                <Mic size={16} strokeWidth={1.75} aria-hidden="true" />
                 <div className="meterTrack">
                   <div className="meterFill" style={{ width: `${micLevel}%` }} />
                 </div>

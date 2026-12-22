@@ -7,5 +7,5 @@
     "noEmit": true,
     "outDir": "dist"
   },
-  "include": ["src", "build.mjs", "electron-builder.js"]
+  "include": ["src", "test", "build.mjs", "electron-builder.js"]
 }
