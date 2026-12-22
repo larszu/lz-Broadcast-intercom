@@ -1,0 +1,155 @@
+name: iOS
+
+# Baut die iPhone-App (Capacitor, ios/) ohne Signierung fuer den Simulator,
+# startet sie dort und laedt Bildschirmfoto und Konsolenlog hoch.
+#
+# WARUM DER SIMULATOR UND NICHT NUR DER BAU: Ein gruener xcodebuild sagt
+# nur, dass sich das Projekt uebersetzen laesst. Ob die WebView wirklich
+# hochkommt, sagt allein die Zeile `[lzi-app] ios …` aus
+# apps/web/src/lib/huelle.ts — ein Schirmbild koennte auch das Startbild
+# sein. Faellt sie aus, faellt der Lauf durch.
+#
+# Signierung und TestFlight brauchen die Apple-Mitgliedschaft und stehen in
+# docs/apps.md. Das Repo ist oeffentlich, macOS-Minuten kosten nichts.
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'apps/web/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/app-*'
+      - 'scripts/ios-*'
+      - '.github/workflows/ios.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'apps/web/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/app-*'
+      - 'scripts/ios-*'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  APP_ID: de.zumpelars.lzintercom
+  PRAEFIX: lzi-app
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run app:check
+      - run: npm run build
+      - run: npx cap sync ios
+
+      - name: Xcode und Laufzeiten
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes available
+
+      - name: Bauen fuer den Simulator (ohne Signierung)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/App/build/dd CODE_SIGNING_ALLOWED=NO build | tail -n 40
+
+      - name: Auf dem iPhone-Simulator starten
+        run: |
+          mkdir -p ios-shots
+          APP=ios/App/build/dd/Build/Products/Debug-iphonesimulator/App.app
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys, re
+          devs = json.load(sys.stdin)["devices"]
+          best = None
+          for rt, lst in devs.items():
+              m = re.search(r"iOS-(\d+)-(\d+)", rt)
+              if not m: continue
+              ver = (int(m.group(1)), int(m.group(2)))
+              for d in lst:
+                  if re.search(r"^iPhone \d+ Pro$", d["name"]) and (best is None or ver > best[0]):
+                      best = (ver, d["udid"], d["name"])
+          print(best[1] if best else "")
+          print(best[2] if best else "kein Simulator", file=sys.stderr)')
+          [ -n "$UDID" ] || { echo "::error::kein iPhone-Simulator verfuegbar"; exit 1; }
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          # Mikrofon und lokales Netz ohne Nachfrage — nur im Simulator.
+          xcrun simctl privacy "$UDID" grant all "$APP_ID" || true
+          # Auf die BEDINGUNG warten, nicht auf die Uhr: ein kalter Runner
+          # braucht fuer den ersten Simulator ueber 90 s ("Waiting on Data
+          # Migration"), ein warmer zehn.
+          erschienen=0
+          for versuch in 1 2 3; do
+            xcrun simctl launch --console-pty "$UDID" "$APP_ID" > ios-shots/console.txt 2>&1 & CPID=$!
+            for _ in $(seq 1 150); do
+              if grep -q "$PRAEFIX" ios-shots/console.txt; then erschienen=1; break; fi
+              sleep 1
+            done
+            [ "$erschienen" = 1 ] && break
+            echo "Versuch $versuch ohne Konsolenausgabe, noch einmal"
+            kill "$CPID" 2>/dev/null || true
+            xcrun simctl terminate "$UDID" "$APP_ID" || true
+          done
+          sleep 5
+          xcrun simctl io "$UDID" screenshot "ios-shots/start.png" || true
+          xcrun simctl terminate "$UDID" "$APP_ID" || true
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          [ "$erschienen" = 1 ] || { echo "::error::keine [$PRAEFIX]-Zeile — die WebView hat die App nicht gestartet"; cat ios-shots/console.txt; exit 1; }
+
+      - name: Die WebView kann sprechen
+        run: |
+          zeile=$(grep -m1 "\[$PRAEFIX\]" ios-shots/console.txt)
+          echo "$zeile"
+          # Ohne sicheren Kontext gibt WKWebView das Mikrofon nicht frei,
+          # und ein Beltpack, das nicht sprechen kann, ist keines.
+          case "$zeile" in
+            *"sicher nein"*) echo "::error::kein sicherer Kontext — getUserMedia bliebe gesperrt"; exit 1 ;;
+            *"mikro nein"*) echo "::error::navigator.mediaDevices fehlt — die App kann nicht sprechen"; exit 1 ;;
+          esac
+
+      # Dass die App startet, beweist nicht, dass sie den Kern erreicht.
+      - name: Kern starten
+        run: |
+          MOCK_DEVICES=1 INTERCOM_MDNS=0 INTERCOM_DATA_DIR="$RUNNER_TEMP/kern" INTERCOM_ADMIN_PASSWORD=check-admin-password \
+            nohup node apps/server/dist/index.js > "$RUNNER_TEMP/kern.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -skf --max-time 2 https://127.0.0.1:4443/api/state >/dev/null; then echo "Kern bereit"; exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/kern.log"; exit 1
+
+      # Der https-Einladungslink an die Netzadresse: ATS und Zertifikat greifen
+      # hier wie auf dem Telefon.
+      - name: Verbinden und Mikrofon oeffnen
+        run: |
+          IP=$(ipconfig getifaddr en0 || echo 127.0.0.1)
+          scripts/ios-durchlauf.sh ios/App/build/dd/Build/Products/Debug-iphonesimulator/App.app "$UDID" "https://$IP:4443/?mode=client"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ios-simulator
+          path: ios-shots
+          retention-days: 14

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Der Kern spricht im Produktionsnetz http; sein https-Zertifikat ist selbst
+  ausgestellt, und die WebView lehnt es ab. Android sperrt Klartext ab
+  Version 9, deshalb diese Ausnahme.
+
+  Sie gilt fuer ALLE Adressen: Android kennt hier nur Namen, keine
+  Adressbereiche, und die Adresse der Anlage steht erst fest, wenn sie
+  jemand eingibt. Die App spricht nur mit dem eingegebenen Kern.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

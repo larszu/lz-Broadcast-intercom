@@ -153,6 +153,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Bedienelemente erben die Schrift nicht von selbst. */
+button, input, select, textarea { font-family: inherit; }
 /* ───────────────────────────────────────────────────────────────────────────
    JEDER BEDIENPUNKT TRAEGT EINEN FINGER (B-77).
 
@@ -203,7 +205,7 @@ button:hover { background: var(--bg4); border-color: var(--accent); color: var(-
    ankommt, wenn der Finger die Flaeche verdeckt. */
 button:active:not(:disabled) { transform: scale(.97); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
-input, select {
+input:not([type='checkbox']):not([type='radio']), select {
   background: var(--bg3);
   border: 1px solid var(--border);
   color: var(--text);
@@ -625,9 +627,11 @@ input[type="range"]:disabled {
   background: var(--bg);
   display: flex;
   flex-direction: column;
-  padding-top: env(safe-area-inset-top);
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
+  /* Capacitor setzt --safe-area-inset-* auf Android selbst, weil aeltere
+     WebViews env() dort falsch melden. */
+  padding-top: var(--safe-area-inset-top, env(safe-area-inset-top));
+  padding-left: var(--safe-area-inset-left, env(safe-area-inset-left));
+  padding-right: var(--safe-area-inset-right, env(safe-area-inset-right));
 }
 /* Glas-Kopfzeile: sie schwebt ueber der Kanalliste, damit beim Scrollen
    sichtbar bleibt, auf welchem Beltpack man steht. */
@@ -657,16 +661,57 @@ input[type="range"]:disabled {
 .phoneConn.on  { color: var(--success-text); border-color: color-mix(in oklab, var(--success) 40%, transparent); }
 .phoneConn.off { color: var(--danger-text);  border-color: color-mix(in oklab, var(--danger) 40%, transparent); }
 .phoneChannels { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.phoneChannelCard { background: var(--bg2); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-l); padding: 14px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; box-shadow: var(--shadow-1); transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease); }
+.phoneChannelCard { position: relative; background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-l); padding: 14px 14px 14px 24px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; box-shadow: var(--shadow-1); transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), transform var(--dur-1) var(--ease); }
 .phoneChannelCard:active { transform: scale(.99); }
+.phoneChannelCard::before {
+  /* Die Kanalfarbe als Balken IM Feld, nicht als Rahmen daran: ein Rahmen
+     laeuft um die 20-px-Rundung herum, und aus der Kennzeichnung wird ein
+     bunter Kasten (derselbe Defekt wie bei den Geraetekarten im Monitor). */
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 14px;
+  bottom: 14px;
+  width: 4px;
+  border-radius: var(--radius-full);
+  background: var(--kanal, var(--accent));
+}
+
 .phoneChannelCard:hover { background: var(--bg3); }
 .phoneChannelCard.selected { background: color-mix(in oklab, var(--accent) 14%, var(--bg2)); border-color: var(--accent); box-shadow: var(--shadow-1); }
 .phoneChannelTop { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 1rem; }
 /* Mithoeren ist ein Bedienpunkt, kein Beschriftungstext: am Gurt wird er
    mit dem Daumen getroffen. */
 .phoneListenToggle { display: flex; gap: 8px; align-items: center; min-height: var(--ziel); font-size: 13px; color: var(--text2); cursor: pointer; }
-.phoneListenToggle input { width: 20px; height: 20px; accent-color: var(--accent); }
-.phonePttSection { position: sticky; bottom: 0; background: var(--bg2); border-top: 1px solid var(--border); border-radius: var(--radius-m); padding: 14px 14px calc(18px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow-3); flex-shrink: 0; }
+/* Selbst gezeichnet: iOS malt Kaestchen rund, Android eckig, und beide
+   sollen am Gurt gleich aussehen. */
+.phoneListenToggle input {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-content: center;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  background: var(--bg2);
+  border: 2px solid var(--text2);
+  border-radius: var(--radius-s);
+}
+.phoneListenToggle input:checked { background: var(--accent); border-color: var(--accent); }
+.phoneListenToggle input:checked::before {
+  content: "";
+  width: 6px;
+  height: 11px;
+  margin-top: -2px;
+  border: solid var(--accent-text);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+@media (forced-colors: active) {
+  .phoneListenToggle input:checked::before { border-color: CanvasText; }
+}
+.phonePttSection { position: sticky; bottom: 0; background: var(--bg2); border-top: 1px solid var(--border); border-radius: var(--radius-m); padding: 14px 14px calc(18px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom))); display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow-3); flex-shrink: 0; }
 .phoneActive { font-size: 12px; color: var(--text2); line-height: 1.4; }
 .phoneMicRow { display: flex; align-items: center; gap: 10px; }
 .phoneMicRow .micMeter { flex: 1; min-width: 0; }
@@ -705,7 +750,7 @@ input[type="range"]:disabled {
 .pttSliderTrack.latched .pttSliderFill { background: color-mix(in oklab, var(--danger) 25%, transparent); }
 .pttSliderTrack.nearLock .pttSliderFill { background: color-mix(in oklab, var(--warning) 20%, transparent); }
 .pttSliderThumb { position: absolute; top: 50%; width: 52px; height: 52px; border-radius: var(--radius-full); background: var(--danger); display: flex; align-items: center; justify-content: center; font-size: 1rem; color: var(--off-white); z-index: 2; pointer-events: none; left: calc(var(--ptt-pos, 0) * (100% - 60px) + 4px); transform: translateY(-50%); box-shadow: var(--shadow-2); }
-.pttSliderTrack:not(.active):not(.latched) .pttSliderThumb { background: var(--accent); box-shadow: var(--glow-accent); }
+.pttSliderTrack:not(.active):not(.latched) .pttSliderThumb { background: var(--accent); color: var(--accent-text); box-shadow: var(--glow-accent); }
 .pttSliderTrack.latched .pttSliderThumb { background: var(--signal); box-shadow: 0 0 0 4px color-mix(in oklab, var(--signal) 28%, transparent); }
 .pttSliderTrack.nearLock .pttSliderThumb { background: var(--warning); box-shadow: var(--shadow-2); }
 .pttSliderThumbAnimate { transition: left 300ms cubic-bezier(0.34, 1.56, 0.64, 1); }
@@ -1457,3 +1502,47 @@ textarea:focus-visible,
 /* Live captions (Setup → Automation) */
 .captionChannels { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
 .captionChannels legend { font-size: 12px; color: var(--text2); padding: 0 4px; }
+
+/* ── HANDY-APP (Capacitor, ios/ und android/) ────────────────────────────
+   Die Oberflaeche ist dieselbe wie im Browser; hier steht nur, was die
+   native Huelle anders macht.
+
+   DIE FALLE, DIE MAN NICHT SIEHT (aus den vier Planern): `#root` traegt
+   den Abstand fuer die Dynamic Island, die App steht aber auf voller
+   Hoehe — ohne die Regel darunter rutscht alles um diesen Abstand nach
+   unten und die unterste Zeile liegt unter dem Homebalken. */
+html.lzi-app,
+html.lzi-app body {
+  height: 100%;
+  overscroll-behavior: none;
+}
+html.lzi-app #root { height: 100%; }
+html.lzi-app #root > * { height: 100%; }
+/* Kein Textlupe-Zoom beim langen Druecken: die Sprechtaste wird gehalten,
+   nicht markiert. */
+html.lzi-app .pttSliderTrack,
+html.lzi-app .pttBtn {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* Der Verbindungsschritt: dasselbe Kartenformat wie die Einrichtung. */
+.verbindenLogo { display: block; height: 28px; width: auto; margin-bottom: 4px; }
+.verbindenFehler {
+  color: var(--danger-text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.phoneSetupWechsel {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text2);
+  font-size: 13px;
+}
+.phoneSetupWechsel:hover { background: var(--bg3); color: var(--text); border-color: var(--border); }
+.phoneSetupBtn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.verbindenDreht { animation: verbindenDreh 1s linear infinite; }
+@keyframes verbindenDreh { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .verbindenDreht { animation: none; }
+}

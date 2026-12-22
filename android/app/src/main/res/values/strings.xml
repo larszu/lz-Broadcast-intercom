@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">LZ Intercom Beltpack</string>
+    <string name="title_activity_main">LZ Intercom Beltpack</string>
+    <string name="package_name">de.zumpelars.lzintercom</string>
+    <string name="custom_url_scheme">de.zumpelars.lzintercom</string>
+</resources>

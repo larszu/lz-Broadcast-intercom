@@ -3,6 +3,7 @@ import { useLang, type Lang } from "../i18n";
 import { DeviceLibrarySettings } from "./DeviceLibrarySettings";
 import { UpdateButton } from "./DesktopUpdate";
 import { Hauptlogo } from "./Marke";
+import { kernUrl } from "../lib/kern";
 
 export function HostSettings() {
   const { t, lang, setLang } = useLang();
@@ -10,7 +11,7 @@ export function HostSettings() {
   const [controlKey, setControlKey] = useState("");
 
   async function issueControlKey() {
-    const res = await fetch("/api/admin/control-key", { method: "POST" });
+    const res = await fetch(kernUrl("/api/admin/control-key"), { method: "POST" });
     setControlKey(res.ok ? (await res.json()).key : "");
   }
 

@@ -521,6 +521,9 @@ function hydrateState(raw: Partial<CoreState>, configName: string, updatedAt?: n
 		device.audio = device.audio || defaultAudioSettings(device.transport);
 		device.listenChannelIds = device.listenChannelIds || ["ch1"];
 		device.channelIds = device.channelIds || ["ch1"];
+		// A file may have been written while somebody talked. The talk belongs to
+		// that moment: read back, the station would be open without a key press.
+		device.talkChannelId = undefined;
 		// Up to v0.3.0 the browser beltpack chose transcription by itself. That
 		// was nobody's decision, so it does not count as one.
 		device.transcriptionChannelIds = raw.transcription ? device.transcriptionChannelIds || [] : [];
@@ -1923,7 +1926,16 @@ app.post("/api/configs/new", async (req, res) => {
 app.post("/api/configs/load", async (req, res) => {
 	try {
 		const name = sanitizeConfigName(req.body?.name || "default");
-		state = await loadConfig(name);
+		const next = await loadConfig(name);
+		// Whoever is talking right now goes on, as far as the loaded show lets them.
+		for (const { id, talkChannelId, virtual } of Object.values(state.devices)) {
+			const device = next.devices[id];
+			if (!device || virtual || !talkChannelId) continue;
+			const rights = device.userId ? next.users[device.userId]?.permissions : undefined;
+			const allowed = talkChannelId === "all" ? (rights?.canAllCall ?? true) : talkChannelId in next.channels && (rights?.talkChannelIds.includes(talkChannelId) ?? true);
+			if (allowed) device.talkChannelId = talkChannelId;
+		}
+		state = next;
 		announcerChanged();
 		emitEvent("config", `Loaded config ${name}`);
 		res.json({ ok: true, state });
