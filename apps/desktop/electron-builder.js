@@ -6,6 +6,9 @@
 // (identity '-'), damit Gatekeeper auf Apple Silicon die Binary ueberhaupt
 // annimmt; Windows bleibt unsigniert (SmartScreen zeigt "Unbekannter
 // Herausgeber", bis ein CA-Zertifikat via CSC_LINK hinterlegt ist).
+// Signierung: lz-lizenz/docs/signierung.md. Ohne Secrets ad hoc wie bisher.
+const { anwenden } = require("./scripts/signierung.cjs");
+
 const year = new Date().getFullYear();
 
 // Ohne Leerzeichen: GitHub macht aus einem Leerzeichen im Dateinamen einen
@@ -14,7 +17,7 @@ const year = new Date().getFullYear();
 // zugleich die Angabe, an der die App ihr Paket erkennt (src/updates.ts).
 const file = "LZ-Broadcast-Intercom-${version}";
 
-module.exports = {
+const basis = {
 	appId: "net.broadcastintercom.app",
 	productName: "LZ Broadcast Intercom",
 	copyright: `Copyright © ${year} Lars Zumpe`,
@@ -89,3 +92,5 @@ module.exports = {
 		artifactName: file + "-portable.${ext}",
 	},
 };
+
+module.exports = anwenden(basis, { entitlements: "build/entitlements.mac.plist" });
