@@ -37,7 +37,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Device Manager** — hardware beltpacks (Ethernet/DECT/WiFi) with full config; browser beltpacks via invite link, which the admin can **revoke** (removed and refused until restored; the phone says so and reconnects by itself once restored)
 - **Online means connected** — monitor, device list and Companion show the same: a station is online while it holds its connection (or keeps sending heartbeats) and offline as soon as that ends. One that vanishes while talking is released after five seconds; a short dropout keeps the talk
 - **Companion / Stream Deck control** — REST control endpoint plus a ready-to-use [Bitfocus Companion module](companion-module/) (`companion-module/`)
-- **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks until *Clear transcript*
+- **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view (Monitor → Transcripts) filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks. See [Transcription and privacy](#transcription-and-privacy)
 - **Keyword rules** (Setup → Automation) — a word or phrase in a transcript line sends an **OSC** message (UDP; address, then text, channel, speaker, keyword as strings) or a **webhook** (POST JSON), optionally only for one channel; whole words only, at most once per second per rule, a *Test* button sends a sample line. Stored in the show config; REST under `/api/automation/rules`
 - **Live captions** (Setup → Automation) — every transcript line of all or chosen channels goes out immediately as one **OSC** message, by default `/lzvm/caption s:text` to [LZ Vision Mixer](https://github.com/larszu/lz-vision-mixer) (`127.0.0.1:4210`), which shows it in its captions graphic; optionally as "Speaker: text" and with a layer number as a second `i` argument; at most 10 lines per second, a *Test* button sends a sample caption. Stored in the show config; REST `GET`/`PATCH /api/automation/captions`, `POST /api/automation/captions/test`
 - **Announcements** (Setup → Automation) — another program, such as the auto director of LZ Camera Bridge, speaks short WAV sentences into a channel or to one person. The voice is a station with a name, talk rights and matrix like any other, off until the admin allows a target; people who talk come first. See [Announcements](#announcements-from-another-program)
@@ -599,6 +599,7 @@ sign-in itself, the talktome login, and — with the control key —
 | PATCH | `/api/matrix` | Set a matrix route (from → to on channel) |
 | GET/PATCH | `/api/audio/plugin-bridge` | Plugin bridge config |
 | GET | `/api/transcription/status` | Vosk model / module status |
+| PATCH | `/api/transcription/settings` | Transcription on or off, retention period `{ enabled, retentionHours }` |
 | POST | `/api/transcription/model/install` | Download & install a Vosk model |
 | GET | `/api/configs` | List saved configs + active |
 | POST | `/api/configs/new` \| `/load` \| `/save` | Create / load / save a config |
@@ -614,6 +615,33 @@ sign-in itself, the talktome login, and — with the control key —
 Request body: `{ action, deviceId?, slotIndex? }`. Actions that target a device
 (`ptt_*`, `mute_*`, `volume_*`) require a valid `deviceId`; `ptt_*` uses
 `slotIndex` to pick the channel from the device's assigned channels.
+
+---
+
+## Transcription and privacy
+
+Transcription is **off** until the admin allows it (Monitor → Transcripts). Speech
+is recognised on the core; the audio does not leave it.
+
+- **Each person chooses.** Once allowed, every channel on the browser beltpack
+  gets *Transcribe me here*, off by default. The admin can set it per station
+  under Devices; the person sees it and can switch it off.
+- **Everyone sees it.** A beltpack says when its own speech is written down and
+  for how long, and each channel names the stations transcribed on it. DECT
+  beltpacks and stations on the talktome protocol cannot show this: tell those
+  people before you switch them on.
+- **Lines are deleted** after 24 hours by default (1 hour to 7 days), bookmarks
+  with them, and at once with *Clear transcript*. Show files hold no transcript
+  lines. What has left the core is outside its reach: exported files, captions,
+  OSC messages and webhooks.
+- **Who can read it:** the full transcript and its export need the admin. The
+  latest lines are part of the event list, which every connected station
+  receives.
+
+Show files from v0.3.0 or earlier start with transcription off for everyone,
+because the browser beltpack used to switch it on by itself. Lines they still
+hold are dropped when the file is loaded, gone from it with the next save and
+from its `.bak` copy with the one after.
 
 ---
 

@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from "react";
-import type { CoreState, EventItem } from "@broadcast/shared";
+import { defaultTranscription, isTranscribed, type CoreState, type EventItem, type TranscriptionSettings } from "@broadcast/shared";
 import { useLang } from "../i18n";
 
 const DE_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip";
@@ -8,7 +8,6 @@ const EN_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us
 interface Props {
   state: CoreState;
   api: <T = unknown>(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown) => Promise<T>;
-  compact?: boolean;
 }
 
 interface TranscriptionStatus {
@@ -19,6 +18,8 @@ interface TranscriptionStatus {
   disabledReason: string | null;
   defaultModelUrl: string;
 }
+
+const RETENTION_HOURS = [1, 8, 24, 72, 168];
 
 interface ParsedEntry {
   id: string;
@@ -84,7 +85,7 @@ function Bubble({ e, bookmarkLabel, pinned = false }: { e: ParsedEntry; bookmark
   );
 }
 
-export function TranscriptView({ state, api, compact = false }: Props) {
+export function TranscriptView({ state, api }: Props) {
   const { t } = useLang();
   const [query, setQuery] = useState("");
   const [selectedChannels, setSelectedChannels] = useState<Set<string>>(new Set());
@@ -114,6 +115,17 @@ export function TranscriptView({ state, api, compact = false }: Props) {
   }
 
   useEffect(() => { void refreshStatus(); }, []);
+
+  const transcription = state.transcription ?? defaultTranscription();
+  const saveSettings = (patch: Partial<TranscriptionSettings>) => api("PATCH", "/api/transcription/settings", patch);
+  // A value set over the API need not be in the list, but has to be shown.
+  const retentionChoices = [...new Set([...RETENTION_HOURS, transcription.retentionHours])].sort((a, b) => a - b);
+  const writtenDown = Object.values(state.devices)
+    .map((device) => ({
+      device,
+      channels: channelList.filter((ch) => isTranscribed(state, device, ch.id)).map((ch) => ch.name),
+    }))
+    .filter((entry) => entry.channels.length > 0);
 
   async function installModel() {
     setInstalling(true);
@@ -195,19 +207,33 @@ export function TranscriptView({ state, api, compact = false }: Props) {
       .sort((a, b) => a.ts - b.ts); // oldest first → chat flow
   }, [state.events, query, selectedChannels]);
 
-  if (compact) {
-    return (
-      <div className="chatLog compactChat">
-        {entries.length === 0 && <p className="chatEmpty">{t.transcriptChatEmpty}</p>}
-        {entries.map((e) => <Bubble key={e.id} e={e} bookmarkLabel={t.transcriptBookmarkLabel} pinned={pinned.has(e.channel)} />)}
-      </div>
-    );
-  }
-
   return (
     <div className="viewPanel transcriptPanel">
       <div className="transcriptHeader">
         <h2>{t.transcriptTitle}</h2>
+      </div>
+
+      <div className="transcriptStatusCard">
+        <label className="checkRow">
+          <input type="checkbox" checked={transcription.enabled} onChange={(e) => void saveSettings({ enabled: e.target.checked })} />
+          <strong>{t.transcriptEnabled}</strong>
+        </label>
+        <p className="transcriptLangHint">{t.transcriptEnabledHint}</p>
+        <label className="checkRow">
+          <span>{t.transcriptRetention}</span>
+          <select value={transcription.retentionHours} onChange={(e) => void saveSettings({ retentionHours: Number(e.target.value) })}>
+            {retentionChoices.map((h) => (
+              <option key={h} value={h}>{h === 1 ? t.transcriptHour : t.transcriptHours.replace("{n}", String(h))}</option>
+            ))}
+          </select>
+        </label>
+        {transcription.enabled && (
+          <p className="transcriptLangHint">
+            {writtenDown.length === 0
+              ? t.transcriptNobody
+              : `${t.transcriptWho} ${writtenDown.map((entry) => `${entry.device.label} (${entry.channels.join(", ")})`).join("; ")}`}
+          </p>
+        )}
       </div>
 
       {/* Model status + language selector */}

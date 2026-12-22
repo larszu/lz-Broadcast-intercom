@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DIRECT_TALK_PREFIX, type CoreState, type MediaStatus } from "@broadcast/shared";
+import { DIRECT_TALK_PREFIX, isTranscribed, type CoreState, type MediaStatus } from "@broadcast/shared";
 import { useLang, type Strings } from "../i18n";
 import { PttSlider } from "./PttSlider";
 import { useAudioPlayback } from "../hooks/useAudioPlayback";
@@ -202,12 +202,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
   useEffect(() => {
     activeChannelRef.current = activeChannel;
     console.log(`[PhoneClient] Active channel changed to: ${activeChannel || "(none)"}. Device ID: ${clientId.current}`);
-    if (!activeChannel) {
-      sendWs({ type: "set_transcription_channels", payload: { id: clientId.current, channelIds: [] } });
-      return;
-    }
-    sendWs({ type: "set_transcription_channels", payload: { id: clientId.current, channelIds: [activeChannel] } });
-  }, [activeChannel, sendWs]);
+  }, [activeChannel]);
 
   useEffect(() => {
     let mounted = true;
@@ -480,6 +475,24 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
     });
   }
 
+  // Transcription: off until the admin allows it, then each person's own
+  // choice per channel. Whoever is written down reads it here.
+  const myTranscribed = myDevice?.transcriptionChannelIds ?? [];
+  const iAmTranscribed = (channelId: string) => Boolean(myDevice && isTranscribed(state, myDevice, channelId));
+  const mayTranscribe = (channelId: string) =>
+    Boolean(state.transcription?.enabled) && (!myUser || myUser.permissions.transcriptionChannelIds.includes(channelId));
+  const transcribedOthers = (channelId: string) =>
+    Object.values(state.devices).filter(
+      (device) => device.id !== clientId.current && state.presence?.[device.id]?.online && isTranscribed(state, device, channelId),
+    );
+
+  function toggleTranscription(channelId: string) {
+    const channelIds = myTranscribed.includes(channelId)
+      ? myTranscribed.filter((id) => id !== channelId)
+      : [...myTranscribed, channelId];
+    sendWs({ type: "set_transcription_channels", payload: { id: clientId.current, channelIds } });
+  }
+
   const activeSpeakersByChannel = new Map<string, string[]>();
   Object.values(state.devices).forEach((device) => {
     if (!device.talkChannelId) return;
@@ -598,6 +611,7 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
           const selected = activeChannel === ch.id;
           const speakers = activeSpeakersByChannel.get(ch.id) || [];
           const listening = listenChannels.has(ch.id);
+          const writtenDown = transcribedOthers(ch.id);
           return (
             <div
               key={ch.id}
@@ -616,6 +630,15 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
                 <input type="checkbox" checked={listening} onChange={() => toggleListen(ch.id)} />
                 {t.listen}
               </label>
+              {mayTranscribe(ch.id) && (
+                <label className="phoneListenToggle" onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" checked={iAmTranscribed(ch.id)} onChange={() => toggleTranscription(ch.id)} />
+                  {t.transcribeMe}
+                </label>
+              )}
+              {writtenDown.length > 0 && (
+                <small>{t.transcribedOthers.replace("{names}", writtenDown.map((device) => device.label).join(", "))}</small>
+              )}
             </div>
           );
         })}
@@ -639,6 +662,14 @@ export function PhoneClient({ state, sendWs, connected, setAudioChunkHandler, co
           </div>
         )}
         {micError && <div className="phoneBanner statusWarn">{micError}</div>}
+
+        {activeChannel && iAmTranscribed(activeChannel) && (
+          <div className="phoneBanner statusWarn" role="status">
+            {t.transcribedNotice
+              .replace("{channel}", state.channels[activeChannel]?.name ?? activeChannel)
+              .replace("{hours}", String(state.transcription?.retentionHours))}
+          </div>
+        )}
 
         <div className="phoneMicRow">
           {!stream ? (

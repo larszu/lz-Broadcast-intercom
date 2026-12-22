@@ -717,10 +717,6 @@ input[type="range"]:disabled {
   overflow-y: auto;
   flex: 1;
 }
-.compactChat {
-  padding: 8px;
-  gap: 7px;
-}
 .chatEmpty {
   color: var(--text-dim);
   font-size: 13px;
