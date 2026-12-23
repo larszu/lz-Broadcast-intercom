@@ -17,10 +17,12 @@ import { MediaError, startMediaEngine, type MediaEngine, type MediaStatus } from
 import { activeTalk, talkRecipients, type ActiveTalk } from "./media/routing.js";
 import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { attachTalktomeCompat } from "./compat/talktome.js";
-import { AdminStore, attachAdmin } from "./auth.js";
+import { ADMIN_COOKIE, AdminStore, attachAdmin, cookieValue } from "./auth.js";
 import { announceCore } from "./discovery.js";
-import { Presence } from "./presence.js";
+import { dropDeadConnections, Presence } from "./presence.js";
 import { AnnounceError, Announcer, announcerFromBody, attachAnnounce, syncAnnouncerDevice } from "./announce.js";
+import { Aes67Feeds, chooseChannels } from "./aes67/feeds.js";
+import { parseSdp } from "./aes67/sdp.js";
 import { isTranscriptEvent, TRANSCRIPT_FORMATS, TranscriptLog, transcriptionFromBody, type TranscriptFormat } from "./transcriptLog.js";
 import {
 	CAPTION_MAX_PER_SECOND,
@@ -574,7 +576,7 @@ async function saveConfig(configName?: string): Promise<void> {
 	// ATOMAR, nicht direkt: ein Absturz waehrend des Schreibens hinterliess
 	// vorher eine halbe Datei, und der Kern startete danach nicht mehr.
 	// Siehe `configStore.ts` fuer den ganzen Befund.
-	await atomicWrite(configFilePath(target), JSON.stringify({ ...state, sessions: {}, presence: undefined, events: state.events.filter((event) => !isTranscriptEvent(event)) }, null, 2));
+	await atomicWrite(configFilePath(target), JSON.stringify({ ...state, sessions: {}, presence: undefined }, null, 2));
 }
 
 async function loadConfig(configName: string): Promise<CoreState> {
@@ -636,6 +638,7 @@ const wsDeviceMap = new Map<import("ws").WebSocket, string>();
 const talkAutoReleaseTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let talktomeCompat: ReturnType<typeof attachTalktomeCompat> | undefined;
 let announcer: Announcer | undefined;
+let aes67: Aes67Feeds | undefined;
 /** SHA-256 of the core's own certificate, once TLS is up. */
 let tlsFingerprint: string | null = null;
 
@@ -705,6 +708,7 @@ function emitState(): void {
 	void mediaEngine?.sync();
 	talktomeCompat?.stateChanged();
 	announcer?.stateChanged();
+	aes67?.sync();
 }
 
 /** Alias für emit — semantisch: an alle Clients senden */
@@ -782,6 +786,19 @@ function assignDeviceToUser(deviceId: string, userId?: string): void {
 		user.assignedDeviceIds.push(deviceId);
 	}
 	user.updatedAt = now();
+}
+
+/**
+ * Hands a station to a person (or to nobody). Consent to transcription belongs
+ * to the person, not to the beltpack: the next one starts with it off.
+ */
+function setDeviceUser(device: BeltpackDevice, userId?: string): void {
+	const next = userId || undefined;
+	if ((device.userId || undefined) !== next) device.transcriptionChannelIds = [];
+	device.userId = next;
+	assignDeviceToUser(device.id, next);
+	applyUserPermissions(device);
+	dropUnwantedRecognizers();
 }
 
 function applyUserPermissions(device: BeltpackDevice): void {
@@ -879,7 +896,7 @@ function runKeywordRules(hit: TranscriptHit): void {
 const captionAllowed = createRateLimiter(CAPTION_MAX_PER_SECOND, 1000);
 let lastCaptionWarning = 0;
 
-// No event per line: the transcript event already shows it. Only failures and
+// No event per line: the transcript already shows it. Only failures and
 // dropped lines are reported, at most every 10 s.
 function runCaptionFeed(hit: TranscriptHit): void {
 	const feed = state.captionFeed;
@@ -910,13 +927,9 @@ function dropUnwantedRecognizers(): void {
 	}
 }
 
-/** Deletes what is older than the retention period; true if the event list changed. */
-function pruneTranscript(before = now() - (state.transcription ?? defaultTranscription()).retentionHours * 3_600_000): boolean {
-	transcriptLog.prune(before);
-	const kept = state.events.filter((event) => !isTranscriptEvent(event) || event.ts >= before);
-	if (kept.length === state.events.length) return false;
-	state.events = kept;
-	return true;
+/** Deletes what is older than the retention period. */
+function pruneTranscript(): void {
+	transcriptLog.prune(now() - (state.transcription ?? defaultTranscription()).retentionHours * 3_600_000);
 }
 
 function emitTranscriptLine(device: BeltpackDevice, channelId: string, text: string): void {
@@ -928,7 +941,6 @@ function emitTranscriptLine(device: BeltpackDevice, channelId: string, text: str
 function writeTranscriptLine(device: BeltpackDevice, channelId: string, text: string): TranscriptHit {
 	const hit = { channelId, channelName: talkTargetName(state, channelId), sender: device.label, text, ts: now() };
 	transcriptLog.add({ id: randomUUID(), kind: "line", ...hit });
-	emitEvent("transcript", `[${hit.channelName}] ${hit.sender}: ${text}`);
 	return hit;
 }
 
@@ -1047,16 +1059,18 @@ function handleMessage(message: ClientMessage): void {
 				break;
 			}
 			const existing = ensureDevice(message.payload.id);
+			const userId = message.payload.userId || existing?.userId;
 			const next: BeltpackDevice = {
 				id: message.payload.id,
 				label: message.payload.label || existing?.label || message.payload.id,
 				role: message.payload.role || existing?.role || "beltpack",
 				transport: message.payload.transport,
-				userId: message.payload.userId || existing?.userId,
+				userId,
 				channelIds: message.payload.channelIds || existing?.channelIds || ["ch1"],
 				talkChannelId: existing?.talkChannelId,
 				listenChannelIds: existing?.listenChannelIds || ["ch1"],
-				transcriptionChannelIds: existing?.transcriptionChannelIds || [],
+				// Another person at this station: consent starts anew (setDeviceUser).
+				transcriptionChannelIds: (existing?.userId === userId && existing?.transcriptionChannelIds) || [],
 				battery: existing?.battery || {
 					percent: message.payload.transport === "ethernet" ? 100 : 85,
 					charging: message.payload.transport === "ethernet",
@@ -1077,6 +1091,7 @@ function handleMessage(message: ClientMessage): void {
 
 			state.devices[next.id] = next;
 			assignDeviceToUser(next.id, next.userId);
+			dropUnwantedRecognizers();
 
 			if (next.connectedAntennaId && state.antennas[next.connectedAntennaId]) {
 				const antenna = state.antennas[next.connectedAntennaId];
@@ -1192,9 +1207,7 @@ function handleMessage(message: ClientMessage): void {
 				return;
 			}
 
-			device.userId = message.payload.userId;
-			assignDeviceToUser(device.id, message.payload.userId);
-			applyUserPermissions(device);
+			setDeviceUser(device, message.payload.userId);
 			emitEvent("assign", `${device.label} user set to ${device.userId ? state.users[device.userId].name : "none"}`);
 			break;
 		}
@@ -1246,7 +1259,27 @@ app.get("/api/media/status", (_req, res) => {
 // Its sound and picture arrive as plain RTP (ffmpeg, GStreamer, a bridge) or
 // from a browser with camera and microphone (`?client=feed&feed=<id>`).
 
+// Or it is an AES67 stream the core receives itself.
+
 const feedPeerId = (feedId: string) => `${FEED_PEER_PREFIX}${feedId}`;
+
+/** Local addresses for AES67; unset, every one there is. */
+const AES67_INTERFACES = (process.env.INTERCOM_AES67_INTERFACES ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+
+function startAes67(): void {
+	aes67 = new Aes67Feeds({
+		feeds: () => state.feeds ?? {},
+		interfaces: () => (AES67_INTERFACES.length > 0 ? AES67_INTERFACES : getLanHosts()),
+		openVoice: async (feedId) => (await mediaEngine?.openVoice(feedPeerId(feedId), true)) ?? null,
+		closeVoice: (feedId) => void mediaEngine?.removePeer(feedPeerId(feedId)),
+		moved: (feed) => {
+			emitEvent("system", `Feed ${feed.name}: ${feed.aes67?.name} is now at ${feed.aes67?.address}:${feed.aes67?.port}`);
+			broadcastState();
+			void saveConfig();
+		},
+		log: (text) => emitEvent("system", text),
+	});
+}
 
 /** A feed "talks" on its channel for as long as its source exists. */
 function feedTalk(peerId: string): ActiveTalk | null {
@@ -1266,7 +1299,8 @@ async function feedList() {
 		const station = mediaEngine?.snapshot().find((item) => item.deviceId === feedPeerId(feed.id));
 		feeds.push({
 			...feed,
-			live: Boolean(station?.producing),
+			live: feed.aes67 ? Boolean(aes67?.status(feed.id).receiving) : Boolean(station?.producing),
+			lostMs: feed.aes67 && aes67 ? aes67.status(feed.id).lostMs : undefined,
 			video: Boolean(station?.video),
 			receivedBytes: (await mediaEngine?.received(feedPeerId(feed.id))) ?? {},
 		});
@@ -1302,8 +1336,9 @@ app.delete("/api/feeds/:id", async (req, res) => {
 		res.status(404).json({ ok: false, error: "Feed not found" });
 		return;
 	}
-	await mediaEngine?.removePeer(feedPeerId(feed.id));
 	delete state.feeds![feed.id];
+	aes67?.sync();
+	await mediaEngine?.removePeer(feedPeerId(feed.id));
 	emitEvent("config", `Feed ${feed.name} removed`);
 	await saveConfig();
 	res.json({ ok: true });
@@ -1325,6 +1360,11 @@ app.post("/api/feeds/:id/ingest", async (req, res) => {
 		return;
 	}
 	try {
+		if (feed.aes67) {
+			delete feed.aes67;
+			aes67?.sync();
+			await saveConfig();
+		}
 		const ingest = await mediaEngine.openIngest(feedPeerId(feed.id), video);
 		emitEvent("system", `Feed ${feed.name}: RTP ingest open on UDP ${ingest.audio.port}${ingest.video ? ` and ${ingest.video.port}` : ""}`);
 		res.json({ ok: true, hosts: getLanHosts(), ...ingest });
@@ -1339,9 +1379,51 @@ app.delete("/api/feeds/:id/ingest", async (req, res) => {
 		res.status(404).json({ ok: false, error: "Feed not found" });
 		return;
 	}
+	const stored = Boolean(feed.aes67);
+	delete feed.aes67;
+	aes67?.sync();
 	await mediaEngine?.removePeer(feedPeerId(feed.id));
 	emitEvent("system", `Feed ${feed.name}: source closed`);
+	if (stored) {
+		broadcastState();
+		await saveConfig();
+	}
 	res.json({ ok: true });
+});
+
+app.get("/api/aes67/streams", (_req, res) => {
+	res.json({ ok: true, enabled: Boolean(aes67), streams: aes67?.streams() ?? [] });
+});
+
+// The feed plays an AES67 stream: one that was announced, or a pasted SDP.
+app.post("/api/feeds/:id/aes67", async (req, res) => {
+	const feed = state.feeds?.[req.params.id];
+	if (!feed) {
+		res.status(404).json({ ok: false, error: "Feed not found" });
+		return;
+	}
+	if (!aes67) {
+		res.status(409).json({ ok: false, error: "AES67 is switched off or the core runs without audio" });
+		return;
+	}
+	const { stream: streamId, sdp, left, right } = req.body ?? {};
+	const stream = typeof sdp === "string" ? parseSdp(sdp.trim()) : aes67.streams().find((item) => item.id === streamId);
+	if (!stream) {
+		res.status(404).json({ ok: false, error: "This stream is not announced (any more)" });
+		return;
+	}
+	const source = typeof stream === "string" ? stream : chooseChannels(stream, left, right);
+	if (typeof source === "string") {
+		res.status(400).json({ ok: false, error: source });
+		return;
+	}
+	// Whatever played here before ends.
+	await mediaEngine?.removePeer(feedPeerId(feed.id));
+	feed.aes67 = source;
+	emitEvent("config", `Feed ${feed.name} plays ${source.name} (AES67, ${source.address}:${source.port}, channels ${source.left} and ${source.right})`);
+	broadcastState();
+	await saveConfig();
+	res.json({ ok: true, feed });
 });
 
 // ─── Clients that speak the talktome protocol (headless panel, …) ────────────
@@ -1530,10 +1612,7 @@ app.delete("/api/users/:id", (req, res) => {
 	}
 
 	Object.values(state.devices).forEach((device) => {
-		if (device.userId === user.id) {
-			device.userId = undefined;
-			applyUserPermissions(device);
-		}
+		if (device.userId === user.id) setDeviceUser(device, undefined);
 	});
 
 	delete state.users[user.id];
@@ -1554,9 +1633,7 @@ app.patch("/api/devices/:id/user", (req, res) => {
 		return;
 	}
 
-	device.userId = userId;
-	assignDeviceToUser(device.id, userId);
-	applyUserPermissions(device);
+	setDeviceUser(device, userId);
 	emitEvent("assign", `${device.label} assigned to ${userId ? state.users[userId].name : "no user"}`);
 	res.json({ ok: true, state });
 });
@@ -1607,15 +1684,33 @@ app.get("/api/transcript", (req, res) => {
 	res.send(out.render(entries));
 });
 
+// The open transcript view follows the lines here, as server-sent events. They
+// used to go out in the event list, which every connected station receives.
+app.get("/api/transcript/live", (req, res) => {
+	pruneTranscript();
+	const session = cookieValue(req, ADMIN_COOKIE);
+	res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+	// Signing out has to end it, not only the next request.
+	const write = (text: string) => {
+		if (adminStore.sessionValid(session)) res.write(text);
+		else res.end();
+	};
+	const unfollow = transcriptLog.follow((update) => write(`data: ${JSON.stringify(update)}\n\n`));
+	const alive = setInterval(() => write(":\n\n"), 5000);
+	res.on("close", () => {
+		clearInterval(alive);
+		unfollow();
+	});
+});
+
 app.post("/api/transcript/bookmark", (req, res) => {
 	const note = String(req.body?.note ?? "").trim().slice(0, 500);
 	const entry = transcriptLog.add({ id: randomUUID(), ts: now(), kind: "bookmark", text: note || "Bookmark" });
-	emitEvent("bookmark", entry.text);
 	res.json({ ok: true, entry });
 });
 
 app.delete("/api/transcript", (_req, res) => {
-	pruneTranscript(Infinity);
+	transcriptLog.clear();
 	emitEvent("system", "Transcript cleared");
 	res.json({ ok: true });
 });
@@ -2268,15 +2363,13 @@ app.patch("/api/devices/:id", (req, res) => {
 	device.channelIds = req.body?.channelIds || device.channelIds;
 	device.listenChannelIds = req.body?.listenChannelIds || device.listenChannelIds;
 	device.transcriptionChannelIds = req.body?.transcriptionChannelIds || device.transcriptionChannelIds || [];
-	if (typeof req.body?.userId === "string" || req.body?.userId === null) {
-		device.userId = req.body?.userId || undefined;
-	}
 	if (req.body?.transport) {
 		device.transport = req.body.transport;
 	}
-	applyUserPermissions(device);
-	assignDeviceToUser(device.id, device.userId);
-	dropUnwantedRecognizers();
+	// Last: a change of person clears the transcription channels, also those
+	// the same form sent along.
+	const { userId } = req.body ?? {};
+	setDeviceUser(device, typeof userId === "string" || userId === null ? userId : device.userId);
 	emitEvent("assign", `Device ${device.id} updated`);
 	res.json({ ok: true, state });
 });
@@ -2364,6 +2457,8 @@ app.patch("/api/matrix", (req, res) => {
 	res.json({ ok: true, state });
 });
 
+dropDeadConnections(wss);
+
 wss.on("connection", (ws) => {
 	const sessionId = randomUUID();
 	const connectedAt = now();
@@ -2377,7 +2472,7 @@ wss.on("connection", (ws) => {
 			if (parsed.type === "register_feed_source") {
 				// The socket becomes the feed's media peer; it is not a station.
 				const feed = state.feeds?.[parsed.payload.feedId];
-				if (feed) {
+				if (feed && !feed.aes67) {
 					wsDeviceMap.set(ws, feedPeerId(feed.id));
 					emitEvent("system", `Feed ${feed.name}: browser source connected`);
 				}
@@ -2392,6 +2487,10 @@ wss.on("connection", (ws) => {
 				const deviceId = wsDeviceMap.get(ws);
 				if (!mediaEngine || !deviceId) {
 					answer({ requestId, ok: false, error: mediaEngine ? "Register the device first" : "Media engine is not running" });
+					return;
+				}
+				if (deviceId.startsWith(FEED_PEER_PREFIX) && state.feeds?.[deviceId.slice(FEED_PEER_PREFIX.length)]?.aes67) {
+					answer({ requestId, ok: false, error: "This feed plays an AES67 stream" });
 					return;
 				}
 				mediaEngine.request(deviceId, method, data).then(
@@ -2474,9 +2573,7 @@ setInterval(() => {
 }, 2000).unref();
 
 // The retention period of the transcript.
-setInterval(() => {
-	if (pruneTranscript()) broadcastState();
-}, 60_000).unref();
+setInterval(pruneTranscript, 60_000).unref();
 
 function setMediaStatus(status: MediaStatus): void {
 	mediaStatus = status;
@@ -2689,6 +2786,7 @@ initializeState()
 				});
 			}
 			await startAudio();
+			if (process.env.INTERCOM_AES67 !== "0") startAes67();
 		} else {
 			setMediaStatus({ engine: "none", reason: "switched off (INTERCOM_MEDIA=0)" });
 		}

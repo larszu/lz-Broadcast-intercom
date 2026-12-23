@@ -42,19 +42,30 @@ async function api(method, path, body) {
 	return { status: res.status, json };
 }
 
-function wsOpen() {
-	return new Promise((resolve, reject) => {
-		const ws = new WebSocket(BASE.replace(/^http/, "ws") + "/ws");
+async function wsOpen() {
+	const ws = new WebSocket(BASE.replace(/^http/, "ws") + "/ws");
+	// On a busy machine the first message comes in one packet with the
+	// handshake, and then before the caller can listen: `nextMsg` gets it here.
+	ws.early = [];
+	const keep = (raw) => ws.early.push(raw);
+	ws.on("message", keep);
+	await new Promise((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error("ws open timeout")), 4000);
 		ws.on("open", () => {
 			clearTimeout(timer);
-			resolve(ws);
+			resolve();
 		});
 		ws.on("error", reject);
 	});
+	ws.off("message", keep);
+	return ws;
 }
 
 function nextMsg(ws, predicate, timeoutMs = 3000) {
+	for (const raw of ws.early.splice(0)) {
+		const msg = JSON.parse(raw.toString());
+		if (!predicate || predicate(msg)) return Promise.resolve(msg);
+	}
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error("ws message timeout")), timeoutMs);
 		function handler(raw) {
@@ -67,6 +78,21 @@ function nextMsg(ws, predicate, timeoutMs = 3000) {
 		}
 		ws.on("message", handler);
 	});
+}
+
+/** Collects a response that stays open. */
+function readAll(res) {
+	const got = { text: "", ended: false };
+	void (async () => {
+		const decoder = new TextDecoder();
+		for await (const chunk of res.body) got.text += decoder.decode(chunk, { stream: true });
+	})().catch(() => {}).finally(() => (got.ended = true));
+	return got;
+}
+
+async function waitFor(fn, timeoutMs = 5000) {
+	for (const until = Date.now() + timeoutMs; Date.now() < until; await new Promise((r) => setTimeout(r, 20))) if (fn()) return true;
+	return false;
 }
 
 async function run() {
@@ -169,6 +195,34 @@ async function run() {
 	ws.send(JSON.stringify({ type: "direct_call", payload: { fromDeviceId: "ws-smoke-1", toUserId: "user-smoke" } }));
 	check("WS direct_call opens temp channel", Boolean(await nextMsg(ws, (m) => m.type === "temp_channel_opened" || (m.type === "state" && m.payload?.temporaryChannels?.length > 0), 4000).catch(() => null)));
 
+	// ── Consent to transcription belongs to the person, not to the beltpack ──
+	await api("POST", "/api/users", { id: "user-smoke-b", name: "Next Op", role: "operator" });
+	const everything = { talkChannelIds: ["ch1"], listenChannelIds: ["ch1"], transcriptionChannelIds: ["ch1"] };
+	for (const id of ["user-smoke", "user-smoke-b"]) await api("PATCH", `/api/users/${id}`, { permissions: everything });
+	const consent = async () => JSON.stringify((await api("GET", "/api/state")).json?.devices?.["ws-smoke-1"]?.transcriptionChannelIds);
+	const viaWs = async (type, payload) => {
+		ws.send(JSON.stringify({ type, payload: { id: "ws-smoke-1", ...payload } }));
+		await new Promise((r) => setTimeout(r, 300));
+	};
+	const agree = () => viaWs("set_transcription_channels", { channelIds: ["ch1"] });
+	await agree();
+	await api("PATCH", "/api/devices/ws-smoke-1/user", { userId: "user-smoke" });
+	await viaWs("register_device", { label: "WS BP", transport: "wifi", userId: "user-smoke" });
+	check("the same person keeps the consent, also after a reconnect", (await consent()) === '["ch1"]', await consent());
+	const handOver = {
+		"PATCH …/user": () => api("PATCH", "/api/devices/ws-smoke-1/user", { userId: "user-smoke-b" }),
+		"PATCH device": () => api("PATCH", "/api/devices/ws-smoke-1", { userId: "user-smoke", transcriptionChannelIds: ["ch1"] }),
+		"set_user": () => viaWs("set_user", { userId: "user-smoke-b" }),
+		"register_device": () => viaWs("register_device", { label: "WS BP", transport: "wifi", userId: "user-smoke" }),
+	};
+	for (const [way, change] of Object.entries(handOver)) {
+		await agree();
+		const before = await consent();
+		await change();
+		check(`the next person has not agreed (${way})`, before === '["ch1"]' && (await consent()) === "[]", `${before} -> ${await consent()}`);
+	}
+	await api("DELETE", "/api/users/user-smoke-b");
+
 	// ── Who is there: connected without heartbeats, gone when the socket closes ──
 	const online = async (id) => (await api("GET", "/api/state")).json?.presence?.[id]?.online;
 	await api("POST", "/api/devices", { id: "smoke-paper", label: "Never connected" });
@@ -266,7 +320,7 @@ async function run() {
 	// the same log, so it proves the export path end to end.
 	const mark = await api("POST", "/api/transcript/bookmark", { note: "SMOKE cue 34 late" });
 	check("bookmark → 200", mark.status === 200 && mark.json?.entry?.kind === "bookmark");
-	check("bookmark shows in the event feed", ((await api("GET", "/api/state")).json?.events ?? []).some((e) => e.type === "bookmark" && e.message === "SMOKE cue 34 late"));
+	check("bookmark stays out of the state every station receives", !JSON.stringify((await api("GET", "/api/state")).json).includes("SMOKE cue 34 late"));
 	const tj = await api("GET", "/api/transcript");
 	check("transcript lists the bookmark", (tj.json?.entries ?? []).some((e) => e.text === "SMOKE cue 34 late"));
 	const txt = await fetch(`${BASE}/api/transcript?format=txt`);
@@ -283,7 +337,6 @@ async function run() {
 		&& JSON.stringify(await transcription()) === JSON.stringify({ enabled: true, retentionHours: 24 }));
 	check("…and off again", (await api("PATCH", "/api/transcription/settings", { enabled: false })).json?.transcription?.enabled === false);
 	check("transcript clears", (await api("DELETE", "/api/transcript")).status === 200 && ((await api("GET", "/api/transcript")).json?.entries ?? []).length === 0);
-	check("…from the event feed too", !((await api("GET", "/api/state")).json?.events ?? []).some((e) => e.type === "bookmark"));
 
 	// ── Browser beltpack as PWA ──
 	// Only when the core serves a web build (CI builds before the smoke test);
@@ -401,6 +454,22 @@ async function run() {
 		check("feed with an open ingest is live with picture", liveRow?.live === true && liveRow?.video === true);
 		check("closing the ingest → ok", (await api("DELETE", `/api/feeds/${feedId}/ingest`)).json?.ok === true);
 		check("feed is no longer live", (await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId)?.live === false);
+
+		const aes67 = (id, body) => api("POST", `/api/feeds/${id}/aes67`, body);
+		const sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=Smoke stream\r\nc=IN IP4 239.69.0.1/32\r\nt=0 0\r\nm=audio 5004 RTP/AVP 98\r\na=rtpmap:98 L24/48000/8\r\n";
+		check("AES67 streams are listed", (await api("GET", "/api/aes67/streams")).json?.enabled === true);
+		check("AES67 on an unknown feed → 404", (await aes67("nope", { sdp })).status === 404);
+		check("a stream nobody announces → 404", (await aes67(feedId, { stream: "nope" })).status === 404);
+		check("an SDP for 96 kHz → 400 with the reason", /48 kHz/.test((await aes67(feedId, { sdp: sdp.replace("48000", "96000") })).json?.error ?? ""));
+		check("a channel the stream does not have → 400", (await aes67(feedId, { sdp, left: 9 })).status === 400);
+		const taken = await aes67(feedId, { sdp, left: 3, right: 4 });
+		check("a pasted SDP becomes the feed's source", taken.json?.feed?.aes67?.name === "Smoke stream" && taken.json.feed.aes67.left === 3, JSON.stringify(taken.json));
+		const waitingRow = (await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId);
+		check("…and is not live while nothing arrives", waitingRow?.live === false && waitingRow?.lostMs === 0, JSON.stringify(waitingRow));
+		check("opening an ingest replaces it", (await api("POST", `/api/feeds/${feedId}/ingest`)).json?.ok === true && !(await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId)?.aes67);
+		await aes67(feedId, { sdp });
+		await api("DELETE", `/api/feeds/${feedId}/ingest`);
+		check("disconnecting forgets the stream", !(await api("GET", "/api/feeds")).json?.feeds?.find((f) => f.id === feedId)?.aes67);
 	}
 	check("DELETE feed → 200", (await api("DELETE", `/api/feeds/${feedId}`)).status === 200);
 	check("DELETE unknown feed → 404", (await api("DELETE", `/api/feeds/${feedId}`)).status === 404);
@@ -418,14 +487,22 @@ async function run() {
 	check("server file browser without the admin → 401", (await anon("GET", "/api/fs/list")).status === 401);
 	check("another spelling of the path is no way in → 401", (await anon("GET", "/API/fs/list")).status === 401 && (await anon("GET", "/api/transcript/")).status === 401 && (await anon("POST", "/API/admin/control-key")).status === 401);
 	check("transcript without the admin → 401", (await anon("GET", "/api/transcript?format=txt")).status === 401);
+	check("live transcript without the admin → 401", (await anon("GET", "/api/transcript/live")).status === 401);
 	check("key list without the admin → 401", (await anon("GET", "/api/access-keys")).status === 401);
 	check("a second setup is refused", (await anon("POST", "/api/admin/setup", { password: "another-password-123" })).status === 409);
 	check("wrong password → 401", (await anon("POST", "/api/admin/login", { password: "wrong-password-xyz" })).status === 401);
 	const signedIn = await anon("POST", "/api/admin/login", { password: ADMIN_PASSWORD });
 	check("sign-in sets an HttpOnly, SameSite=Strict cookie", signedIn.status === 200 && /HttpOnly/.test(signedIn.cookie) && /SameSite=Strict/.test(signedIn.cookie), signedIn.cookie.replace(/=[^;]+/, "=…"));
 	const session = signedIn.cookie.split(";")[0];
+	const live = await plainFetch(`${BASE}/api/transcript/live`, { headers: { Cookie: session } });
+	const liveText = readAll(live);
+	await api("POST", "/api/transcript/bookmark", { note: "SMOKE live mark" });
+	check("the live transcript gives the admin what is there, then every line", live.headers.get("content-type") === "text/event-stream"
+		&& (await waitFor(() => /"type":"all"[^]*"type":"add"[^]*SMOKE live mark/.test(liveText.text))), liveText.text);
 	check("with the session the admin is signed in", (await anon("GET", "/api/admin/status", null, { Cookie: session })).json?.loggedIn === true);
 	check("sign-out ends it", (await anon("POST", "/api/admin/logout", null, { Cookie: session })).status === 200 && (await anon("GET", "/api/admin/status", null, { Cookie: session })).json?.loggedIn === false);
+	await api("POST", "/api/transcript/bookmark", { note: "SMOKE after sign-out" });
+	check("…and the live transcript with it", (await waitFor(() => liveText.ended)) && !liveText.text.includes("SMOKE after sign-out"), liveText.text);
 	check("a made-up session is none", (await anon("POST", "/api/users", { id: "user-anon" }, { Cookie: "lzi_admin=made-up" })).status === 401);
 
 	// Companion: a control key presses keys and nothing else.
@@ -447,11 +524,11 @@ async function run() {
 	check("the voice is a station in the state", (await api("GET", "/api/state")).json?.devices?.["auto-director"]?.virtual === true);
 	const rule = (await api("POST", "/api/automation/rules", { keyword: "standby", action: { kind: "osc", host: "127.0.0.1", port: 9, address: "/smoke" } })).json?.rule;
 	const aws = await wsOpen();
-	const seen = { talk: false, line: false };
+	const seen = { talk: false, leaked: false };
 	aws.on("message", (raw) => {
 		const m = JSON.parse(raw.toString());
 		if (m.type === "state" && m.payload.devices?.["auto-director"]?.talkChannelId === "ch3") seen.talk = true;
-		if (m.type === "event" && m.payload.type === "transcript" && m.payload.message === "[AUDIO] Auto director: Camera 2 standby") seen.line = true;
+		if (raw.toString().includes("Camera 2 standby")) seen.leaked = true;
 	});
 	aws.send(JSON.stringify({ type: "register_device", payload: { id: "web-smokeann", label: "Smoke Listener", transport: "wifi", channelIds: ["ch3"] } }));
 	aws.send(JSON.stringify({ type: "set_listen", payload: { id: "web-smokeann", channelIds: ["ch3"] } }));
@@ -466,7 +543,10 @@ async function run() {
 	const said = await announce(`channel=audio&text=${encodeURIComponent("Camera 2 standby")}`);
 	check("announcement → 202 { id, durationMs }", said.status === 202 && said.json?.durationMs === 400 && typeof said.json?.id === "string", JSON.stringify(said.json));
 	await new Promise((r) => setTimeout(r, 900));
-	check("the voice is shown talking, and its sentence is in the transcript", seen.talk && seen.line, JSON.stringify(seen));
+	const lines = (await api("GET", "/api/transcript")).json?.entries ?? [];
+	check("the voice is shown talking, and its sentence is in the transcript", seen.talk
+		&& lines.some((e) => e.kind === "line" && e.channelName === "AUDIO" && e.sender === "Auto director" && e.text === "Camera 2 standby"), JSON.stringify(seen));
+	check("no station receives the sentence as text", !seen.leaked);
 	const later = (await api("GET", "/api/state")).json;
 	check("the voice is silent afterwards", !later?.devices?.["auto-director"]?.talkChannelId);
 	check("no keyword rule fires on an announcement", Boolean(rule) && !later?.events?.some((e) => /Rule "standby"/.test(e.message)));

@@ -11,14 +11,15 @@
 //   file as described  → ready; the installer itself is NOT started
 //
 // Usage: node check-updates.mjs [--shots <dir>]     (after electron-builder)
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generate } from "selfsigned";
+import { updateCheckFixture } from "./update-check-fixture.mjs";
 
 const NAME = "LZ Broadcast Intercom";
 const VERSION = "99.0.0";
@@ -30,9 +31,25 @@ const exe = readdirSync(release)
 if (!exe) throw new Error(`No unpacked app under ${release}`);
 const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : null;
 
-const file = `LZ-Broadcast-Intercom-${VERSION}-${mac ? "universal.dmg" : "x64.exe"}`;
-const installer = Buffer.alloc(3_000_000, 5);
-const altered = Buffer.alloc(3_000_000, 6);
+// A Developer ID app takes Squirrel.Mac's ZIP path. Its local updater requires
+// a genuinely signed app, so serve the actual ZIP produced by electron-builder
+// (under the fixture's future version URL), never a synthetic ZIP/DMG.
+const bundle = mac ? path.resolve(exe, "..", "..", "..") : null;
+const signing = bundle ? spawnSync("codesign", ["-dv", "--verbose=2", bundle], { encoding: "utf8", timeout: 5000 }) : null;
+if (signing && (signing.error || signing.status !== 0)) throw new Error("Cannot inspect packaged macOS signature");
+const fixture = updateCheckFixture({ platform: process.platform, version: VERSION, signing: signing ? `${signing.stdout}${signing.stderr}` : null, artifacts: readdirSync(release) });
+if (mac && process.env.EXPECT_SIGNED_MAC === "1" && fixture.way !== "restart") throw new Error("The macOS release package must have a Developer ID signature");
+if (mac && fixture.way === "restart") {
+	for (const [command, args] of [["codesign", ["--verify", "--deep", "--strict", bundle]], ["xcrun", ["stapler", "validate", bundle]]]) {
+		const result = spawnSync(command, args, { stdio: "inherit", timeout: 120_000 });
+		if (result.error || result.status !== 0) throw new Error(`${command}: signed/notarized app verification failed`);
+	}
+}
+const { file } = fixture;
+const installer = readFileSync(path.join(release, fixture.artifact));
+if (mac && fixture.way === "restart" && !installer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw new Error("Packager did not produce a ZIP file");
+const altered = Buffer.from(installer);
+altered[Math.floor(altered.length / 2)] ^= 1;
 const sha512 = createHash("sha512").update(installer).digest("base64");
 const manifest = `version: ${VERSION}\nfiles:\n  - url: ${file}\n    sha512: ${sha512}\n    size: ${installer.length}\npath: ${file}\nsha512: ${sha512}\nreleaseDate: '2099-01-02T03:04:05.000Z'\n`;
 const repo = "/larszu/lz-Broadcast-intercom/releases";
@@ -128,7 +145,7 @@ try {
 	check("the release is offered with version, date and changes", offer.phase === "available" && offer.version === VERSION && offer.releaseDate?.startsWith("2099") && offer.notes === "• First change\n• Second change", JSON.stringify(offer));
 	await sleep(1500);
 	check("nothing was downloaded without being asked", !loaded());
-	check("this copy takes the right way", offer.way === (mac ? "installer" : "restart"), offer.way);
+	check("this copy takes the right way", offer.way === fixture.way, offer.way);
 
 	// The operator's window: signed in, a show open. The rest by its buttons.
 	await page(`(async () => {
@@ -152,7 +169,7 @@ try {
 		return ["problem", "ready"].includes(state.phase) ? state : null;
 	});
 	check("an altered file is refused", loaded() && refused.phase === "problem" && refused.problem === "integrity", JSON.stringify(refused));
-	if (mac) check("and nothing of it stays", !existsSync(downloaded) && !existsSync(`${downloaded}.part`));
+	if (fixture.way === "installer") check("and nothing of it stays", !existsSync(downloaded) && !existsSync(`${downloaded}.part`));
 	await shot("2-refused");
 
 	body = installer;
@@ -160,7 +177,7 @@ try {
 	station.addEventListener("open", () => station.send(JSON.stringify({ type: "register_device", payload: { id: "update-check", label: "Camera 1", transport: "wifi" } })));
 	await click("Try again");
 	check("the described file is taken", (await phase("ready")).phase === "ready");
-	if (mac) check("and lies in Downloads", existsSync(downloaded));
+	if (fixture.way === "installer") check("and lies in Downloads", existsSync(downloaded));
 	await until("connected stations in the window", () => page(`/connected right now: 1/.test(document.querySelector("[role=dialog]")?.textContent)`), 10_000);
 	check("the window says that a station would be cut off", true);
 	await shot("3-ready");
@@ -171,7 +188,7 @@ try {
 } finally {
 	app.kill();
 	github.close();
-	if (mac) rmSync(downloaded, { force: true });
+	if (fixture.way === "installer") rmSync(downloaded, { force: true });
 }
 if (failed) process.exit(1);
 process.exit(0);

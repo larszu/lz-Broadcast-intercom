@@ -325,8 +325,38 @@ export interface TemporaryChannel {
 export interface EventItem {
   id: string;
   ts: number;
+  /** `transcript` and `bookmark` only occur in show files of older versions. */
   type: "register" | "heartbeat" | "talk" | "listen" | "assign" | "matrix" | "config" | "system" | "call" | "transcript" | "bookmark";
   message: string;
+}
+
+/** One line of the transcript, or a bookmark an operator set between the lines. */
+export interface TranscriptEntry {
+  id: string;
+  ts: number;
+  kind: "line" | "bookmark";
+  channelId?: string;
+  channelName?: string;
+  sender?: string;
+  text: string;
+}
+
+export const TRANSCRIPT_LOG_MAX = 5000;
+
+/**
+ * What `GET /api/transcript/live` sends to the signed-in admin: everything
+ * once, then each change. No other connection gets transcript lines.
+ */
+export type TranscriptUpdate =
+  | { type: "all"; entries: TranscriptEntry[] }
+  | { type: "add"; entry: TranscriptEntry }
+  /** Lines older than `before` are deleted. */
+  | { type: "prune"; before: number };
+
+export function applyTranscriptUpdate(entries: TranscriptEntry[], update: TranscriptUpdate): TranscriptEntry[] {
+  if (update.type === "all") return update.entries;
+  if (update.type === "add") return [...entries, update.entry].slice(-TRANSCRIPT_LOG_MAX);
+  return entries.filter((entry) => entry.ts >= update.before);
 }
 
 export interface MatrixRoute {
@@ -498,6 +528,28 @@ export interface ProgramFeed {
   name: string;
   /** Usually the Program system channel. */
   channelId: string;
+  /** The AES67 stream it plays, if that is its source. */
+  aes67?: Aes67Source;
+}
+
+/** An AES67 stream on the network, as its description (SDP) says. */
+export interface Aes67Stream {
+  /** The same for as long as the device keeps the session, also when its address changes. */
+  id: string;
+  name: string;
+  address: string;
+  port: number;
+  payloadType: number;
+  encoding: "L16" | "L24";
+  channels: number;
+  /** Only packets from this address count, where the description says so. */
+  source?: string;
+}
+
+/** A stream and the two of its channels (from 1) that are heard left and right. */
+export interface Aes67Source extends Aes67Stream {
+  left: number;
+  right: number;
 }
 
 export const FEED_PEER_PREFIX = "feed:";

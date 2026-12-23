@@ -24,6 +24,7 @@ export const TAP_SAMPLE_RATE = 16000;
 interface OpusCodec {
 	encode(pcm: Buffer, frameSize: number): Buffer;
 	decode(packet: Buffer): Buffer;
+	encoderCTL(ctl: number, value: number): void;
 	delete(): void;
 }
 type OpusConstructor = new (rate: number, channels: number, application?: number) => OpusCodec;
@@ -46,6 +47,8 @@ export const opusAvailable = (): boolean => loadCodec() !== null;
 
 export const OPUS_FRAME_MS = 20;
 const OPUS_VOIP = 2048;
+const OPUS_AUDIO = 2049;
+const OPUS_SET_BITRATE = 4002;
 
 /** Mono speech to Opus, 20 ms per packet. Takes 16, 24 and 48 kHz as they are. */
 export class OpusSpeechEncoder {
@@ -61,6 +64,26 @@ export class OpusSpeechEncoder {
 
 	encode(frame: Buffer): Buffer {
 		return this.codec.encode(frame, this.frameSize);
+	}
+
+	close(): void {
+		this.codec.delete();
+	}
+}
+
+/** Stereo programme sound at 48 kHz to Opus, 20 ms per packet. */
+export class OpusProgrammeEncoder {
+	private readonly codec: OpusCodec;
+
+	constructor() {
+		const Codec = loadCodec();
+		if (!Codec) throw new Error("opusscript is not installed");
+		this.codec = new Codec(48000, 2, OPUS_AUDIO);
+		this.codec.encoderCTL(OPUS_SET_BITRATE, 128_000);
+	}
+
+	encode(frame: Buffer): Buffer {
+		return this.codec.encode(frame, 48 * OPUS_FRAME_MS);
 	}
 
 	close(): void {

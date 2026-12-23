@@ -551,7 +551,6 @@ input[type="range"]:disabled {
 .evtype-register   { background: color-mix(in oklab, var(--accent) 20%, var(--bg3)); color: var(--text-strong); }
 .evtype-heartbeat  { background: var(--bg4); color: var(--text2); }
 .evtype-config     { background: color-mix(in oklab, var(--success) 20%, var(--bg3)); color: var(--success-text); }
-.evtype-transcript { background: color-mix(in oklab, var(--schiefer) 32%, var(--bg3)); color: var(--text-strong); }
 
 /* ── AUDIO SETTINGS ─────────────────────────────────────── */
 .softSection { margin-bottom: 16px; padding: 16px; background: var(--bg2); border-radius: var(--radius-m); border: 1px solid var(--border); }
@@ -782,7 +781,7 @@ input[type="range"]:disabled {
   .monitorLeft { border-right: none; border-bottom: 1px solid var(--border); max-height: 60vh; }
   .monitorRight { width: 100%; flex: 1; }
   .configSplitPane { grid-template-columns: 1fr; }
-  .configTab { padding: 7px 12px; font-size: 12px; }
+  .configTab { padding: 7px 12px; font-size: 12px; flex: none; }
   .configTabBar { padding: 8px 10px 0; overflow-x: auto; }
   .viewPanel { padding: 12px 14px; }
   .saveAsBar { flex-wrap: wrap; }
@@ -1487,6 +1486,14 @@ textarea:focus-visible,
 .ruleForm .ruleWide { flex: 1; min-width: 240px; }
 .ruleRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .ruleAction { font-family: ui-monospace, monospace; font-size: 12px; color: var(--text2); flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+/* Programme feeds (Setup → Feeds) */
+.feedState { flex: 1; min-width: 200px; font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }
+.feedState.live { color: var(--success-text, var(--text)); }
+.ruleRow a.btnSmall { display: inline-flex; align-items: center; min-height: var(--ziel); text-decoration: none; }
+.ruleForm .feedSdp { flex-basis: 100%; }
+.ruleForm textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }
+.feedHint { flex-basis: 100%; margin: 0; font-size: 12px; }
+
 /* Revoked browser beltpacks (Setup → Devices & Users) */
 .dmRevoked { margin-top: 12px; }
 .dmRevokedTitle { font-size: 11px; color: var(--text2); margin: 0 0 6px; text-transform: uppercase; letter-spacing: .05em; }
@@ -1525,6 +1532,22 @@ html.lzi-app .pttBtn {
   font-size: 13px;
   line-height: 1.45;
 }
+.verbindenGefunden { display: flex; flex-direction: column; gap: 8px; }
+.verbindenKern {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--bg3);
+  color: var(--text);
+  text-align: left;
+}
+.verbindenKern svg { flex: none; color: var(--accent); }
+.verbindenKern span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.verbindenKern small { color: var(--text2); font-variant-numeric: tabular-nums; }
 .phoneSetupWechsel {
   background: transparent;
   border-color: transparent;

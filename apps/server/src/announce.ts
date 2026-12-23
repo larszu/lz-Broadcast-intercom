@@ -36,7 +36,7 @@ export const ANNOUNCE_HOLD_MS = 2000;
 export const ANNOUNCE_MAX_WAITING = 5;
 export const ANNOUNCE_MAX_WAITING_MS = 15_000;
 /** Longest wait for listeners to open their side before the first word. */
-const LISTENERS_WAIT_MS = 250;
+export const LISTENERS_WAIT_MS = 250;
 const NAME_MAX = 40;
 
 export class AnnounceError extends Error {

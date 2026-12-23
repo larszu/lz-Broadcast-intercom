@@ -25,7 +25,8 @@ export function FeedSource({ feedId, state, sendWs, connection, mediaStatus, set
   const [failure, setFailure] = useState("");
   const previewRef = useRef<HTMLVideoElement | null>(null);
 
-  const known = Boolean(feed);
+  // A feed that plays an AES67 stream has its source already.
+  const known = Boolean(feed && !feed.aes67);
   useEffect(() => {
     if (!known || connection === 0) return;
     sendWs({ type: "register_feed_source", payload: { feedId } });
@@ -72,11 +73,12 @@ export function FeedSource({ feedId, state, sendWs, connection, mediaStatus, set
         <h1>{t.feedSourceTitle}</h1>
         {!feed && <p>{t.feedSourceUnknown}</p>}
         {feed && mediaStatus && mediaStatus.engine !== "mediasoup" && <p>{t.feedSourceNoEngine}</p>}
-        {feed && <p>{t.feedSourceIntro.replace("{name}", feed.name)}</p>}
-        {feed && !stream && (
+        {feed?.aes67 && <p>{t.feedSourceTaken.replace("{name}", feed.aes67.name)}</p>}
+        {known && feed && <p>{t.feedSourceIntro.replace("{name}", feed.name)}</p>}
+        {known && !stream && (
           <button className="phoneSetupBtn feedSourceStartBtn" onClick={() => { void start(); }}>{t.feedSourceStart}</button>
         )}
-        {stream && (
+        {known && stream && (
           <>
             <button className="phoneSetupBtn" onClick={() => setStream(null)}>{t.feedSourceStop}</button>
             <p className="feedSourceState">{rtc.sending ? t.feedSourceLive : t.feedSourceWaiting}</p>

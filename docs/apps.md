@@ -30,7 +30,7 @@ network can read the signalling. The audio itself is WebRTC and encrypted.
 | Microphone | only over HTTPS | always |
 | Screen | stays on where the browser offers a wake lock | stays on while the app is in front |
 | App in the background, phone locked | tab may be suspended | **not covered**, see [known limits](#known-limits) |
-| Finding the core | the page comes from it | address entered once, then remembered |
+| Finding the core | the page comes from it | found in the local network, or address entered once; then remembered |
 
 ## Build
 
@@ -74,7 +74,13 @@ scripts/ios-durchlauf.sh <path/to/App.app> <simulator-udid> "https://<lan-ip>:44
 
 ## Connecting to a core
 
-On first start the app asks for the address. Three things work:
+On first start the app searches the local network and lists the intercoms that
+announce themselves (mDNS, `_lzintercom._tcp`). Tap one and it connects. The
+list is a suggestion, not a proof: anyone in the network can announce a name, so
+the address is shown with it.
+
+Where multicast is blocked, or the core runs with `INTERCOM_MDNS=0`, the list
+stays empty. Then the field takes one of these:
 
 - the **invite link** copied from the console. It carries the address. If the
   console is open over HTTPS, the link names the HTTPS port, whose
@@ -101,6 +107,7 @@ know about the shell:
 | `apps/web/src/lib/kern.ts` | where the core is — empty in the browser (same origin), the stored address in the app; every `/api/...` and the WebSocket go through it |
 | `apps/web/src/lib/huelle.ts` | `html.lzi-app`, `viewport-fit=cover`, and the `[lzi-app]` console line CI checks |
 | `apps/web/src/views/KernVerbinden.tsx` | the connect step |
+| `apps/web/src/lib/kernSuche.ts` | the search; the listening is done by `CoreFinderPlugin.swift` (iOS) and `CoreFinder.java` (Android) |
 | `apps/web/src/App.tsx` | in the shell it is always client mode — the console is not on a belt |
 
 `npm run app:check` holds that together: no absolute `fetch("/api/...")`
@@ -119,7 +126,7 @@ a guard says it and not a comment.
 | `NSLocalNetworkUsageDescription` | iOS never asks about the local network, and the core stays unreachable |
 | `NSAppTransportSecurity` → `NSAllowsLocalNetworking` | iOS blocks the plain-text connection to the core |
 | `UIBackgroundModes` → `audio` | iOS suspends the app as soon as it leaves the foreground. With it, running audio *may* continue; not measured on a device yet |
-| `NSBonjourServices` | mDNS discovery (#85, not built yet) would never see the core |
+| `NSBonjourServices` | the search would never see the core |
 
 **Android** (`android/app/src/main/AndroidManifest.xml`)
 
@@ -127,6 +134,7 @@ a guard says it and not a comment.
 |---|---|
 | `RECORD_AUDIO` | talking; Capacitor asks for it at runtime, but only if it is declared |
 | `MODIFY_AUDIO_SETTINGS` | communication mode — otherwise the return path sounds like music playback, delayed and without echo cancellation |
+| `CHANGE_WIFI_MULTICAST_STATE` | the search: without a multicast lock the WLAN drops the answers |
 | `ACCESS_NETWORK_STATE` | telling "no network" from "wrong address" |
 | `usesCleartextTraffic` + `res/xml/network_security_config.xml` | from Android 9 on, plain text is off by default; the exception belongs in a visible file, not hidden in the manifest |
 
@@ -146,9 +154,10 @@ Both apps build and run; neither is in a store.
   no foreground service yet, so after switching apps or locking the phone the
   system may cut microphone and connection. On iOS the behaviour is not
   measured. Until then: app in front, phone unlocked.
-- The core's address is typed or pasted. The app has no QR scanner: scanning
-  the console's code with the camera opens the browser beltpack. mDNS
-  discovery is not built (#85).
+- The app has no QR scanner: scanning the console's code with the camera opens
+  the browser beltpack.
+- The search is tested in the iOS simulator against a running core and in the
+  Android emulator against a service of its own, not yet on a phone in a WLAN.
 - The app uses one core at a time. Switching installations means
   **Other intercom…**, not a list.
 - A Bluetooth talk key (issue #61) is not in yet.

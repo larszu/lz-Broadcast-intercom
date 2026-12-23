@@ -77,7 +77,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<!-- Derselbe Name wie SERVICE_TYPE in apps/server/src/discovery.ts.
-		     Die Suche selbst ist noch nicht gebaut (Issue #85). -->
+		     Gesucht wird in CoreFinderPlugin.swift. -->
 		<string>_lzintercom._tcp</string>
 	</array>
 	<key>NSAppTransportSecurity</key>

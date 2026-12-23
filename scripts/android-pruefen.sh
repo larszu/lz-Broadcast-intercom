@@ -24,6 +24,14 @@ OUT="${OUT:-android-shots}"
 
 mkdir -p "$OUT"
 adb install -r "$APK"
+# Die Suche nach dem Kern (CoreFinder.java) gegen einen Dienst, den der
+# Emulator selbst anmeldet: das mDNS des Rechners kommt hier nicht an.
+adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -e class "$APP_ID.CoreFinderTest" "$APP_ID.test/androidx.test.runner.AndroidJUnitRunner" | tee "$OUT/suche.txt"
+if ! grep -q "OK (1 test)" "$OUT/suche.txt"; then
+	echo "::error::die Suche nach dem Kern findet nichts"
+	exit 1
+fi
 # Mikrofon ohne Nachfrage — nur im Emulator, damit der Start nicht an
 # einem Systemdialog haengen bleibt.
 adb shell pm grant "$APP_ID" android.permission.RECORD_AUDIO || true
