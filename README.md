@@ -440,9 +440,12 @@ Releases are built in CI: pushing a `v*` tag runs
 (`latest.yml` / `latest-mac.yml`) to the GitHub Release. Installers are named
 `LZ-Broadcast-Intercom-<version>-<arch>.<ext>` (no spaces: GitHub would rename
 the file, and the update manifest would point at nothing — the run checks that
-every file a manifest names is there). macOS is ad-hoc signed
-(no paid certificate), so first launch needs right-click → **Open**; Windows is
-unsigned (SmartScreen shows "unknown publisher").
+every file a manifest names is there). The macOS release pipeline uses a
+Developer ID and Apple notarization when signing credentials are configured;
+the packaged-update test must pass on the signed ZIP before those release
+assets are published. Older ad-hoc Mac builds can require right-click →
+**Open**. Windows builds remain unsigned until Windows signing is configured
+(SmartScreen shows "unknown publisher").
 
 ### Updates
 
