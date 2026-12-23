@@ -126,6 +126,9 @@ jobs:
       # Signierung (lz-lizenz/docs/signierung.md): greift nur, wenn die Secrets gesetzt sind.
       # Ohne sie bleibt alles wie zuvor (macOS ad hoc, Windows unsigniert) und der Lauf grün.
       - name: Signier-Umgebung
+        # Signing credentials are never supplied to PR jobs. The owner invokes
+        # workflow_dispatch on a reviewed exact branch for signed preflight.
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
@@ -180,9 +183,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # electron-builder skips PR signing by default. Allow only the trusted
-          # same-repository Mac preflight to exercise the real signed updater.
-          CSC_FOR_PULL_REQUEST: ${{ matrix.name == 'macos' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'true' || 'false' }}
         run: |
           set -eo pipefail
           set -x
@@ -204,7 +204,7 @@ jobs:
       - name: Gepackte App findet, prueft und laedt ein Update
         shell: bash
         env:
-          EXPECT_SIGNED_MAC: ${{ matrix.name == 'macos' && '1' || '0' }}
+          EXPECT_SIGNED_MAC: ${{ matrix.name == 'macos' && github.event_name != 'pull_request' && '1' || '0' }}
         run: node apps/desktop/check-updates.mjs
 
       # Die Intel-Haelfte laesst sich auf dem ARM-Runner nicht verlaesslich
