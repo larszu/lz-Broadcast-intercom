@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { applyTranscriptUpdate, type TranscriptEntry, type TranscriptUpdate } from "@broadcast/shared";
+import { kernUrl } from "../lib/kern";
 import { ADMIN_SESSION_ENDED } from "../views/AdminGate";
 
 /** The transcript as the core holds it, line by line while this view is open. Admin only. */
@@ -10,7 +11,7 @@ export function useTranscript(): TranscriptEntry[] {
     let source: EventSource;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const open = () => {
-      source = new EventSource("/api/transcript/live");
+      source = new EventSource(kernUrl("/api/transcript/live"));
       source.onmessage = (event) => {
         const update = JSON.parse(event.data) as TranscriptUpdate;
         setEntries((current) => applyTranscriptUpdate(current, update));
