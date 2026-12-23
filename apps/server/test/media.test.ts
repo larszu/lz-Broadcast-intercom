@@ -180,6 +180,34 @@ test("the core listens in only while a station talks and it is wanted", async ()
 	assert.deepEqual(tap.ended, ["t", "t", "t"]);
 });
 
+test("the core hears a talk to its last packet", async () => {
+	state.devices = { v: device("v", [], "ch1") };
+	tap.on = true;
+	const voice = await engine.openVoice("v");
+	await engine.sync();
+	const missing: number[] = [];
+	for (let round = 0; round < 20; round += 1) {
+		tap.packets.length = 0;
+		state.devices.v.talkChannelId = "ch1";
+		await engine.sync();
+		for (let i = 0; i < 10; i += 1) {
+			const packet = Buffer.alloc(16);
+			packet[0] = 0x80;
+			packet[1] = voice.payloadType;
+			packet.writeUInt16BE(round * 10 + i, 2);
+			packet.writeUInt32BE((round * 10 + i) * 960, 4);
+			packet.writeUInt32BE(voice.ssrc, 8);
+			voice.send(packet);
+		}
+		state.devices.v.talkChannelId = undefined;
+		await engine.sync();
+		missing.push(10 - tap.packets.length);
+	}
+	assert.deepEqual(missing, Array(20).fill(0));
+	tap.on = false;
+	await engine.removePeer("v");
+});
+
 test("a feed arrives as plain RTP, passes the router and reaches the listeners of its channel", async () => {
 	state.devices = { l: device("l", ["prog"]), m: device("m", ["ch1"]) };
 	feeds["feed:f"] = { channelId: "prog", recipients: ["l"] };
