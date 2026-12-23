@@ -79,8 +79,8 @@ counterpart.
 
 The [Companion module](https://manual.greengoconnect.com/en/guides/companion/)
 works just like that: the script `osc-remote.gg5t` is loaded into the device and
-gets the address and port of Companion; it covers at most 6 channels and reports
-every 5 seconds.
+gets the address and port of Companion; it covers at most 6 channels. The
+connection state is refreshed every 5 seconds.
 
 | Supported | Not supported |
 |---|---|
