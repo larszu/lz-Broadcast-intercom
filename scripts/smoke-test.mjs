@@ -42,19 +42,30 @@ async function api(method, path, body) {
 	return { status: res.status, json };
 }
 
-function wsOpen() {
-	return new Promise((resolve, reject) => {
-		const ws = new WebSocket(BASE.replace(/^http/, "ws") + "/ws");
+async function wsOpen() {
+	const ws = new WebSocket(BASE.replace(/^http/, "ws") + "/ws");
+	// On a busy machine the first message comes in one packet with the
+	// handshake, and then before the caller can listen: `nextMsg` gets it here.
+	ws.early = [];
+	const keep = (raw) => ws.early.push(raw);
+	ws.on("message", keep);
+	await new Promise((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error("ws open timeout")), 4000);
 		ws.on("open", () => {
 			clearTimeout(timer);
-			resolve(ws);
+			resolve();
 		});
 		ws.on("error", reject);
 	});
+	ws.off("message", keep);
+	return ws;
 }
 
 function nextMsg(ws, predicate, timeoutMs = 3000) {
+	for (const raw of ws.early.splice(0)) {
+		const msg = JSON.parse(raw.toString());
+		if (!predicate || predicate(msg)) return Promise.resolve(msg);
+	}
 	return new Promise((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error("ws message timeout")), timeoutMs);
 		function handler(raw) {
