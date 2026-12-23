@@ -1,5 +1,6 @@
 ﻿import { useEffect, useMemo, useState } from "react";
-import { defaultTranscription, isTranscribed, type CoreState, type EventItem, type TranscriptionSettings } from "@broadcast/shared";
+import { defaultTranscription, isTranscribed, type CoreState, type TranscriptEntry, type TranscriptionSettings } from "@broadcast/shared";
+import { useTranscript } from "../hooks/useTranscript";
 import { useLang } from "../i18n";
 
 const DE_MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip";
@@ -21,25 +22,8 @@ interface TranscriptionStatus {
 
 const RETENTION_HOURS = [1, 8, 24, 72, 168];
 
-interface ParsedEntry {
-  id: string;
-  ts: number;
-  channel: string;
-  sender: string;
-  text: string;
-  bookmark?: boolean;
-}
-
-/** Parse "[Channel] Sender: text" format emitted by server */
-function parseTranscript(e: EventItem): ParsedEntry | null {
-  const m = e.message.match(/^\[([^\]]+)\]\s+(.+?):\s+(.+)$/);
-  if (!m) return null;
-  return { id: e.id, ts: e.ts, channel: m[1], sender: m[2], text: m[3] };
-}
-
-function parseBookmark(e: EventItem): ParsedEntry {
-  return { id: e.id, ts: e.ts, channel: "", sender: "", text: e.message, bookmark: true };
-}
+/** Drawn at once; the search and the export still cover every line. */
+const SHOWN_LINES = 300;
 
 function readPinned(): Set<string> {
   try {
@@ -69,14 +53,15 @@ function SenderAvatar({ name }: { name: string }) {
   );
 }
 
-function Bubble({ e, bookmarkLabel, pinned = false }: { e: ParsedEntry; bookmarkLabel: string; pinned?: boolean }) {
+function Bubble({ e, bookmarkLabel, pinned = false }: { e: TranscriptEntry; bookmarkLabel: string; pinned?: boolean }) {
+  const bookmark = e.kind === "bookmark";
   return (
-    <div className={`chatBubble${e.bookmark ? " bookmark" : ""}${pinned ? " pinned" : ""}`}>
-      {e.bookmark ? <div className="chatAvatar bookmarkMark">★</div> : <SenderAvatar name={e.sender} />}
+    <div className={`chatBubble${bookmark ? " bookmark" : ""}${pinned ? " pinned" : ""}`}>
+      {bookmark ? <div className="chatAvatar bookmarkMark">★</div> : <SenderAvatar name={e.sender ?? ""} />}
       <div className="chatBubbleBody">
         <div className="chatMeta">
-          <span className="chatSender">{e.bookmark ? bookmarkLabel : e.sender}</span>
-          {!e.bookmark && <span className="chatChannel">{e.channel}</span>}
+          <span className="chatSender">{bookmark ? bookmarkLabel : e.sender}</span>
+          {!bookmark && <span className="chatChannel">{e.channelName}</span>}
           <span className="chatTime">{new Date(e.ts).toLocaleTimeString()}</span>
         </div>
         <div className="chatText">{e.text}</div>
@@ -165,13 +150,7 @@ export function TranscriptView({ state, api }: Props) {
 
   const isVisible = (name: string) => selectedChannels.size === 0 || selectedChannels.has(name);
 
-  const allLines = useMemo(
-    () => state.events
-      .filter((e: EventItem) => e.type === "transcript")
-      .map(parseTranscript)
-      .filter((x): x is ParsedEntry => x !== null),
-    [state.events],
-  );
+  const transcript = useTranscript();
 
   useEffect(() => {
     const stamp = Date.now();
@@ -180,10 +159,10 @@ export function TranscriptView({ state, api }: Props) {
       for (const ch of channelList) if (isVisible(ch.name)) next[ch.name] = stamp;
       return next;
     });
-  }, [allLines, selectedChannels]);
+  }, [transcript, selectedChannels]);
 
   const unread = (name: string) =>
-    isVisible(name) ? 0 : allLines.filter((e) => e.channel === name && e.ts > (lastSeen[name] ?? 0)).length;
+    isVisible(name) ? 0 : transcript.filter((e) => e.kind === "line" && e.channelName === name && e.ts > (lastSeen[name] ?? 0)).length;
 
   const orderedChannels = [...channelList].sort((a, b) => Number(pinned.has(b.name)) - Number(pinned.has(a.name)));
 
@@ -195,17 +174,14 @@ export function TranscriptView({ state, api }: Props) {
     });
   }
 
-  const entries = useMemo((): ParsedEntry[] => {
-    return state.events
-      .map((e: EventItem) => (e.type === "transcript" ? parseTranscript(e) : e.type === "bookmark" ? parseBookmark(e) : null))
-      .filter((x): x is ParsedEntry => x !== null)
-      .filter((e) => {
-        const textOk = query.trim() === "" || e.text.toLowerCase().includes(query.toLowerCase());
-        const chOk = e.bookmark || selectedChannels.size === 0 || selectedChannels.has(e.channel);
-        return textOk && chOk;
-      })
-      .sort((a, b) => a.ts - b.ts); // oldest first → chat flow
-  }, [state.events, query, selectedChannels]);
+  // Oldest first, like a chat.
+  const entries = useMemo(
+    () => transcript.filter((e) => {
+      const textOk = query.trim() === "" || e.text.toLowerCase().includes(query.toLowerCase());
+      return textOk && (e.kind === "bookmark" || isVisible(e.channelName ?? ""));
+    }),
+    [transcript, query, selectedChannels],
+  );
 
   return (
     <div className="viewPanel transcriptPanel">
@@ -321,7 +297,8 @@ export function TranscriptView({ state, api }: Props) {
       {/* Chat log */}
       <div className="chatLog">
         {entries.length === 0 && <p className="chatEmpty">{t.transcriptChatEmpty}</p>}
-        {entries.map((e) => <Bubble key={e.id} e={e} bookmarkLabel={t.transcriptBookmarkLabel} pinned={pinned.has(e.channel)} />)}
+        {entries.length > SHOWN_LINES && <p className="chatEmpty">{t.transcriptOlder.replace("{n}", String(entries.length - SHOWN_LINES))}</p>}
+        {entries.slice(-SHOWN_LINES).map((e) => <Bubble key={e.id} e={e} bookmarkLabel={t.transcriptBookmarkLabel} pinned={pinned.has(e.channelName ?? "")} />)}
       </div>
     </div>
   );

@@ -17,7 +17,7 @@ import { MediaError, startMediaEngine, type MediaEngine, type MediaStatus } from
 import { activeTalk, talkRecipients, type ActiveTalk } from "./media/routing.js";
 import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { attachTalktomeCompat } from "./compat/talktome.js";
-import { AdminStore, attachAdmin } from "./auth.js";
+import { ADMIN_COOKIE, AdminStore, attachAdmin, cookieValue } from "./auth.js";
 import { announceCore } from "./discovery.js";
 import { dropDeadConnections, Presence } from "./presence.js";
 import { AnnounceError, Announcer, announcerFromBody, attachAnnounce, syncAnnouncerDevice } from "./announce.js";
@@ -574,7 +574,7 @@ async function saveConfig(configName?: string): Promise<void> {
 	// ATOMAR, nicht direkt: ein Absturz waehrend des Schreibens hinterliess
 	// vorher eine halbe Datei, und der Kern startete danach nicht mehr.
 	// Siehe `configStore.ts` fuer den ganzen Befund.
-	await atomicWrite(configFilePath(target), JSON.stringify({ ...state, sessions: {}, presence: undefined, events: state.events.filter((event) => !isTranscriptEvent(event)) }, null, 2));
+	await atomicWrite(configFilePath(target), JSON.stringify({ ...state, sessions: {}, presence: undefined }, null, 2));
 }
 
 async function loadConfig(configName: string): Promise<CoreState> {
@@ -892,7 +892,7 @@ function runKeywordRules(hit: TranscriptHit): void {
 const captionAllowed = createRateLimiter(CAPTION_MAX_PER_SECOND, 1000);
 let lastCaptionWarning = 0;
 
-// No event per line: the transcript event already shows it. Only failures and
+// No event per line: the transcript already shows it. Only failures and
 // dropped lines are reported, at most every 10 s.
 function runCaptionFeed(hit: TranscriptHit): void {
 	const feed = state.captionFeed;
@@ -923,13 +923,9 @@ function dropUnwantedRecognizers(): void {
 	}
 }
 
-/** Deletes what is older than the retention period; true if the event list changed. */
-function pruneTranscript(before = now() - (state.transcription ?? defaultTranscription()).retentionHours * 3_600_000): boolean {
-	transcriptLog.prune(before);
-	const kept = state.events.filter((event) => !isTranscriptEvent(event) || event.ts >= before);
-	if (kept.length === state.events.length) return false;
-	state.events = kept;
-	return true;
+/** Deletes what is older than the retention period. */
+function pruneTranscript(): void {
+	transcriptLog.prune(now() - (state.transcription ?? defaultTranscription()).retentionHours * 3_600_000);
 }
 
 function emitTranscriptLine(device: BeltpackDevice, channelId: string, text: string): void {
@@ -941,7 +937,6 @@ function emitTranscriptLine(device: BeltpackDevice, channelId: string, text: str
 function writeTranscriptLine(device: BeltpackDevice, channelId: string, text: string): TranscriptHit {
 	const hit = { channelId, channelName: talkTargetName(state, channelId), sender: device.label, text, ts: now() };
 	transcriptLog.add({ id: randomUUID(), kind: "line", ...hit });
-	emitEvent("transcript", `[${hit.channelName}] ${hit.sender}: ${text}`);
 	return hit;
 }
 
@@ -1616,15 +1611,33 @@ app.get("/api/transcript", (req, res) => {
 	res.send(out.render(entries));
 });
 
+// The open transcript view follows the lines here, as server-sent events. They
+// used to go out in the event list, which every connected station receives.
+app.get("/api/transcript/live", (req, res) => {
+	pruneTranscript();
+	const session = cookieValue(req, ADMIN_COOKIE);
+	res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+	// Signing out has to end it, not only the next request.
+	const write = (text: string) => {
+		if (adminStore.sessionValid(session)) res.write(text);
+		else res.end();
+	};
+	const unfollow = transcriptLog.follow((update) => write(`data: ${JSON.stringify(update)}\n\n`));
+	const alive = setInterval(() => write(":\n\n"), 5000);
+	res.on("close", () => {
+		clearInterval(alive);
+		unfollow();
+	});
+});
+
 app.post("/api/transcript/bookmark", (req, res) => {
 	const note = String(req.body?.note ?? "").trim().slice(0, 500);
 	const entry = transcriptLog.add({ id: randomUUID(), ts: now(), kind: "bookmark", text: note || "Bookmark" });
-	emitEvent("bookmark", entry.text);
 	res.json({ ok: true, entry });
 });
 
 app.delete("/api/transcript", (_req, res) => {
-	pruneTranscript(Infinity);
+	transcriptLog.clear();
 	emitEvent("system", "Transcript cleared");
 	res.json({ ok: true });
 });
@@ -2483,9 +2496,7 @@ setInterval(() => {
 }, 2000).unref();
 
 // The retention period of the transcript.
-setInterval(() => {
-	if (pruneTranscript()) broadcastState();
-}, 60_000).unref();
+setInterval(pruneTranscript, 60_000).unref();
 
 function setMediaStatus(status: MediaStatus): void {
 	mediaStatus = status;

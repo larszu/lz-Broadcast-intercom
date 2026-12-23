@@ -325,8 +325,38 @@ export interface TemporaryChannel {
 export interface EventItem {
   id: string;
   ts: number;
+  /** `transcript` and `bookmark` only occur in show files of older versions. */
   type: "register" | "heartbeat" | "talk" | "listen" | "assign" | "matrix" | "config" | "system" | "call" | "transcript" | "bookmark";
   message: string;
+}
+
+/** One line of the transcript, or a bookmark an operator set between the lines. */
+export interface TranscriptEntry {
+  id: string;
+  ts: number;
+  kind: "line" | "bookmark";
+  channelId?: string;
+  channelName?: string;
+  sender?: string;
+  text: string;
+}
+
+export const TRANSCRIPT_LOG_MAX = 5000;
+
+/**
+ * What `GET /api/transcript/live` sends to the signed-in admin: everything
+ * once, then each change. No other connection gets transcript lines.
+ */
+export type TranscriptUpdate =
+  | { type: "all"; entries: TranscriptEntry[] }
+  | { type: "add"; entry: TranscriptEntry }
+  /** Lines older than `before` are deleted. */
+  | { type: "prune"; before: number };
+
+export function applyTranscriptUpdate(entries: TranscriptEntry[], update: TranscriptUpdate): TranscriptEntry[] {
+  if (update.type === "all") return update.entries;
+  if (update.type === "add") return [...entries, update.entry].slice(-TRANSCRIPT_LOG_MAX);
+  return entries.filter((entry) => entry.ts >= update.before);
 }
 
 export interface MatrixRoute {

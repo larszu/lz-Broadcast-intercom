@@ -80,6 +80,21 @@ function nextMsg(ws, predicate, timeoutMs = 3000) {
 	});
 }
 
+/** Collects a response that stays open. */
+function readAll(res) {
+	const got = { text: "", ended: false };
+	void (async () => {
+		const decoder = new TextDecoder();
+		for await (const chunk of res.body) got.text += decoder.decode(chunk, { stream: true });
+	})().catch(() => {}).finally(() => (got.ended = true));
+	return got;
+}
+
+async function waitFor(fn, timeoutMs = 5000) {
+	for (const until = Date.now() + timeoutMs; Date.now() < until; await new Promise((r) => setTimeout(r, 20))) if (fn()) return true;
+	return false;
+}
+
 async function run() {
 	// ── State + defaults ──
 	const state = await api("GET", "/api/state");
@@ -305,7 +320,7 @@ async function run() {
 	// the same log, so it proves the export path end to end.
 	const mark = await api("POST", "/api/transcript/bookmark", { note: "SMOKE cue 34 late" });
 	check("bookmark → 200", mark.status === 200 && mark.json?.entry?.kind === "bookmark");
-	check("bookmark shows in the event feed", ((await api("GET", "/api/state")).json?.events ?? []).some((e) => e.type === "bookmark" && e.message === "SMOKE cue 34 late"));
+	check("bookmark stays out of the state every station receives", !JSON.stringify((await api("GET", "/api/state")).json).includes("SMOKE cue 34 late"));
 	const tj = await api("GET", "/api/transcript");
 	check("transcript lists the bookmark", (tj.json?.entries ?? []).some((e) => e.text === "SMOKE cue 34 late"));
 	const txt = await fetch(`${BASE}/api/transcript?format=txt`);
@@ -322,7 +337,6 @@ async function run() {
 		&& JSON.stringify(await transcription()) === JSON.stringify({ enabled: true, retentionHours: 24 }));
 	check("…and off again", (await api("PATCH", "/api/transcription/settings", { enabled: false })).json?.transcription?.enabled === false);
 	check("transcript clears", (await api("DELETE", "/api/transcript")).status === 200 && ((await api("GET", "/api/transcript")).json?.entries ?? []).length === 0);
-	check("…from the event feed too", !((await api("GET", "/api/state")).json?.events ?? []).some((e) => e.type === "bookmark"));
 
 	// ── Browser beltpack as PWA ──
 	// Only when the core serves a web build (CI builds before the smoke test);
@@ -457,14 +471,22 @@ async function run() {
 	check("server file browser without the admin → 401", (await anon("GET", "/api/fs/list")).status === 401);
 	check("another spelling of the path is no way in → 401", (await anon("GET", "/API/fs/list")).status === 401 && (await anon("GET", "/api/transcript/")).status === 401 && (await anon("POST", "/API/admin/control-key")).status === 401);
 	check("transcript without the admin → 401", (await anon("GET", "/api/transcript?format=txt")).status === 401);
+	check("live transcript without the admin → 401", (await anon("GET", "/api/transcript/live")).status === 401);
 	check("key list without the admin → 401", (await anon("GET", "/api/access-keys")).status === 401);
 	check("a second setup is refused", (await anon("POST", "/api/admin/setup", { password: "another-password-123" })).status === 409);
 	check("wrong password → 401", (await anon("POST", "/api/admin/login", { password: "wrong-password-xyz" })).status === 401);
 	const signedIn = await anon("POST", "/api/admin/login", { password: ADMIN_PASSWORD });
 	check("sign-in sets an HttpOnly, SameSite=Strict cookie", signedIn.status === 200 && /HttpOnly/.test(signedIn.cookie) && /SameSite=Strict/.test(signedIn.cookie), signedIn.cookie.replace(/=[^;]+/, "=…"));
 	const session = signedIn.cookie.split(";")[0];
+	const live = await plainFetch(`${BASE}/api/transcript/live`, { headers: { Cookie: session } });
+	const liveText = readAll(live);
+	await api("POST", "/api/transcript/bookmark", { note: "SMOKE live mark" });
+	check("the live transcript gives the admin what is there, then every line", live.headers.get("content-type") === "text/event-stream"
+		&& (await waitFor(() => /"type":"all"[^]*"type":"add"[^]*SMOKE live mark/.test(liveText.text))), liveText.text);
 	check("with the session the admin is signed in", (await anon("GET", "/api/admin/status", null, { Cookie: session })).json?.loggedIn === true);
 	check("sign-out ends it", (await anon("POST", "/api/admin/logout", null, { Cookie: session })).status === 200 && (await anon("GET", "/api/admin/status", null, { Cookie: session })).json?.loggedIn === false);
+	await api("POST", "/api/transcript/bookmark", { note: "SMOKE after sign-out" });
+	check("…and the live transcript with it", (await waitFor(() => liveText.ended)) && !liveText.text.includes("SMOKE after sign-out"), liveText.text);
 	check("a made-up session is none", (await anon("POST", "/api/users", { id: "user-anon" }, { Cookie: "lzi_admin=made-up" })).status === 401);
 
 	// Companion: a control key presses keys and nothing else.
@@ -486,11 +508,11 @@ async function run() {
 	check("the voice is a station in the state", (await api("GET", "/api/state")).json?.devices?.["auto-director"]?.virtual === true);
 	const rule = (await api("POST", "/api/automation/rules", { keyword: "standby", action: { kind: "osc", host: "127.0.0.1", port: 9, address: "/smoke" } })).json?.rule;
 	const aws = await wsOpen();
-	const seen = { talk: false, line: false };
+	const seen = { talk: false, leaked: false };
 	aws.on("message", (raw) => {
 		const m = JSON.parse(raw.toString());
 		if (m.type === "state" && m.payload.devices?.["auto-director"]?.talkChannelId === "ch3") seen.talk = true;
-		if (m.type === "event" && m.payload.type === "transcript" && m.payload.message === "[AUDIO] Auto director: Camera 2 standby") seen.line = true;
+		if (raw.toString().includes("Camera 2 standby")) seen.leaked = true;
 	});
 	aws.send(JSON.stringify({ type: "register_device", payload: { id: "web-smokeann", label: "Smoke Listener", transport: "wifi", channelIds: ["ch3"] } }));
 	aws.send(JSON.stringify({ type: "set_listen", payload: { id: "web-smokeann", channelIds: ["ch3"] } }));
@@ -505,7 +527,10 @@ async function run() {
 	const said = await announce(`channel=audio&text=${encodeURIComponent("Camera 2 standby")}`);
 	check("announcement → 202 { id, durationMs }", said.status === 202 && said.json?.durationMs === 400 && typeof said.json?.id === "string", JSON.stringify(said.json));
 	await new Promise((r) => setTimeout(r, 900));
-	check("the voice is shown talking, and its sentence is in the transcript", seen.talk && seen.line, JSON.stringify(seen));
+	const lines = (await api("GET", "/api/transcript")).json?.entries ?? [];
+	check("the voice is shown talking, and its sentence is in the transcript", seen.talk
+		&& lines.some((e) => e.kind === "line" && e.channelName === "AUDIO" && e.sender === "Auto director" && e.text === "Camera 2 standby"), JSON.stringify(seen));
+	check("no station receives the sentence as text", !seen.leaked);
 	const later = (await api("GET", "/api/state")).json;
 	check("the voice is silent afterwards", !later?.devices?.["auto-director"]?.talkChannelId);
 	check("no keyword rule fires on an announcement", Boolean(rule) && !later?.events?.some((e) => /Rule "standby"/.test(e.message)));

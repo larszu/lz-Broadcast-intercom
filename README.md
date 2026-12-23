@@ -640,7 +640,7 @@ pushes `state` / `event` messages on every change.
 ### REST endpoints
 
 Every `POST`, `PATCH`, `PUT` and `DELETE` needs the admin session, and so do
-`GET /api/fs/list`, `/api/transcript` and `/api/access-keys`. Exceptions: the
+`GET /api/fs/list`, `/api/transcript`, `/api/transcript/live` and `/api/access-keys`. Exceptions: the
 sign-in itself, the talktome login, and — with the control key —
 `/api/control/action`, `PATCH /api/devices/:id/audio`, `/api/configs/load` and
 `/api/announce`. The key comes as `x-api-key` or as `Authorization: Bearer`.
@@ -680,6 +680,9 @@ sign-in itself, the talktome login, and — with the control key —
 | PATCH | `/api/matrix` | Set a matrix route (from → to on channel) |
 | GET/PATCH | `/api/audio/plugin-bridge` | Plugin bridge config |
 | GET | `/api/transcription/status` | Vosk model / module status |
+| GET | `/api/transcript` | Every line and bookmark; `?format=txt\|srt\|json` as a file, `&channel=<id>` for one channel (admin) |
+| GET | `/api/transcript/live` | The same as server-sent events, `{ type: "all", entries }`, then `add` and `prune` (admin) |
+| POST/DELETE | `/api/transcript/bookmark`, `/api/transcript` | Set a bookmark `{ note }` / delete everything |
 | PATCH | `/api/transcription/settings` | Transcription on or off, retention period `{ enabled, retentionHours }` |
 | POST | `/api/transcription/model/install` | Download & install a Vosk model |
 | GET | `/api/configs` | List saved configs + active |
@@ -716,9 +719,10 @@ is recognised on the core; the audio does not leave it.
   with them, and at once with *Clear transcript*. Show files hold no transcript
   lines. What has left the core is outside its reach: exported files, captions,
   OSC messages and webhooks.
-- **Who can read it:** the full transcript and its export need the admin. The
-  latest lines are part of the event list, which every connected station
-  receives.
+- **Who can read it:** only the signed-in admin, in the transcript view and its
+  export. No station receives the lines; the event list, which everyone gets,
+  does not hold them. A keyword rule that fires is an event and names its
+  keyword.
 
 Show files from v0.3.0 or earlier start with transcription off for everyone,
 because the browser beltpack used to switch it on by itself. Lines they still
