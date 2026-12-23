@@ -1,9 +1,12 @@
 // Who is there: a connection counts without heartbeats, heartbeats count
 // without a connection, and a closed connection ends it at once.
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { BeltpackDevice } from "@broadcast/shared";
-import { HEARTBEAT_MS, Presence } from "../src/presence.ts";
+import WebSocket, { WebSocketServer } from "ws";
+import { dropDeadConnections, HEARTBEAT_MS, Presence } from "../src/presence.ts";
 
 const device = (id: string, more: Partial<BeltpackDevice> = {}) => ({ id, lastSeenAt: 0, ...more }) as BeltpackDevice;
 
@@ -34,4 +37,27 @@ test("a station that only sends heartbeats goes offline when they stop, and that
 	assert.equal(presence.stale(shown, devices, 1000 + HEARTBEAT_MS), true);
 	assert.equal(presence.stale(presence.of(devices, 1000 + HEARTBEAT_MS), devices, 1000 + HEARTBEAT_MS), false);
 	assert.equal(presence.stale(undefined, devices, 0), true);
+});
+
+test("a station that is gone without closing loses its connection, one that answers pings keeps it", async () => {
+	const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+	const stop = dropDeadConnections(wss, 100);
+	await once(wss, "listening");
+	const url = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`;
+	const answering = new WebSocket(url);
+	await once(answering, "open");
+	// Like a beltpack without Wi-Fi: the socket stays open, nothing comes back.
+	const connected = once(wss, "connection");
+	const silent = new WebSocket(url, { autoPong: false });
+	const [station] = await connected;
+	try {
+		await once(station, "close", { signal: AbortSignal.timeout(20_000) });
+		assert.equal(answering.readyState, WebSocket.OPEN);
+		assert.equal(wss.clients.size, 1);
+	} finally {
+		stop();
+		answering.terminate();
+		silent.terminate();
+		wss.close();
+	}
 });

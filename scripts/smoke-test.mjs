@@ -169,6 +169,34 @@ async function run() {
 	ws.send(JSON.stringify({ type: "direct_call", payload: { fromDeviceId: "ws-smoke-1", toUserId: "user-smoke" } }));
 	check("WS direct_call opens temp channel", Boolean(await nextMsg(ws, (m) => m.type === "temp_channel_opened" || (m.type === "state" && m.payload?.temporaryChannels?.length > 0), 4000).catch(() => null)));
 
+	// ── Consent to transcription belongs to the person, not to the beltpack ──
+	await api("POST", "/api/users", { id: "user-smoke-b", name: "Next Op", role: "operator" });
+	const everything = { talkChannelIds: ["ch1"], listenChannelIds: ["ch1"], transcriptionChannelIds: ["ch1"] };
+	for (const id of ["user-smoke", "user-smoke-b"]) await api("PATCH", `/api/users/${id}`, { permissions: everything });
+	const consent = async () => JSON.stringify((await api("GET", "/api/state")).json?.devices?.["ws-smoke-1"]?.transcriptionChannelIds);
+	const viaWs = async (type, payload) => {
+		ws.send(JSON.stringify({ type, payload: { id: "ws-smoke-1", ...payload } }));
+		await new Promise((r) => setTimeout(r, 300));
+	};
+	const agree = () => viaWs("set_transcription_channels", { channelIds: ["ch1"] });
+	await agree();
+	await api("PATCH", "/api/devices/ws-smoke-1/user", { userId: "user-smoke" });
+	await viaWs("register_device", { label: "WS BP", transport: "wifi", userId: "user-smoke" });
+	check("the same person keeps the consent, also after a reconnect", (await consent()) === '["ch1"]', await consent());
+	const handOver = {
+		"PATCH …/user": () => api("PATCH", "/api/devices/ws-smoke-1/user", { userId: "user-smoke-b" }),
+		"PATCH device": () => api("PATCH", "/api/devices/ws-smoke-1", { userId: "user-smoke", transcriptionChannelIds: ["ch1"] }),
+		"set_user": () => viaWs("set_user", { userId: "user-smoke-b" }),
+		"register_device": () => viaWs("register_device", { label: "WS BP", transport: "wifi", userId: "user-smoke" }),
+	};
+	for (const [way, change] of Object.entries(handOver)) {
+		await agree();
+		const before = await consent();
+		await change();
+		check(`the next person has not agreed (${way})`, before === '["ch1"]' && (await consent()) === "[]", `${before} -> ${await consent()}`);
+	}
+	await api("DELETE", "/api/users/user-smoke-b");
+
 	// ── Who is there: connected without heartbeats, gone when the socket closes ──
 	const online = async (id) => (await api("GET", "/api/state")).json?.presence?.[id]?.online;
 	await api("POST", "/api/devices", { id: "smoke-paper", label: "Never connected" });

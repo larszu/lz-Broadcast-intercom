@@ -9,10 +9,15 @@
  * den nach dem naechsten Markenwechsel niemand wiederfindet. Also ein
  * Skript, das aus einer Quelle alles erzeugt.
  *
- * Quelle ist `apps/web/public/favicon.svg` — dasselbe Zeichen, das die
- * Web-App im Browser-Reiter traegt (Kopfbuegel und Sprechkapsel). Zwei Dinge
- * muessen anders werden als im Browser:
+ * Quelle ist `scripts/app-symbol.svg`, die unveraenderte Kopie von
+ * `svg/lz-broadcast-intercom.svg` aus larszu/lz-icons — dasselbe Zeichen wie
+ * an der Desktop-App. NICHT `favicon.svg`: das ist die Kleinfassung fuer
+ * 16 px, mit dickem Strich und ohne Tally-Punkt. Aendert sich das Motiv, die
+ * Datei neu kopieren und dieses Skript laufen lassen. Drei Dinge muessen
+ * anders werden als am Desktop:
  *
+ *   0. **Kein Rand, kein Schatten.** Die Vorlage liegt im macOS-Raster:
+ *      824er Flaeche auf 1024er Leinwand.
  *   1. **Keine runden Ecken.** iOS legt seine eigene Maske (Squircle)
  *      darueber, Android ebenso. Ein schon gerundetes Bild bekommt dadurch
  *      zweimal runde Ecken, und in der Luecke dazwischen steht ein dunkler
@@ -44,7 +49,7 @@ import { dirname, join } from "node:path";
 
 /** Markengrund des Startbilds — derselbe Wert wie `backgroundColor` in capacitor.config.json. */
 const GRUND = "#1E1F23";
-const QUELLE = "apps/web/public/favicon.svg";
+const QUELLE = "scripts/app-symbol.svg";
 
 const IOS_SYMBOL = "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png";
 const IOS_START = "ios/App/App/Assets.xcassets/Splash.imageset";
@@ -78,6 +83,18 @@ function werkzeugDa(name) {
   } catch {
     return false;
   }
+}
+
+/** Die 824er Flaeche aus der macOS-Vorlage loesen, ohne Rand und Schatten. */
+function ausDemRaster(svg) {
+  const teile = svg.match(/^<svg[^>]*>([\s\S]*?<\/defs>)<g transform="translate\(100 100\)">([\s\S]*)<\/g><\/svg>\s*$/);
+  if (!teile) throw new Error(`${QUELLE} hat nicht den Aufbau aus lz-icons (svg/<produkt>.svg).`);
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 824 824" width="824" height="824">' +
+    teile[1] +
+    teile[2].replace(/ filter="url\(#as\)"/, "") +
+    "</svg>"
+  );
 }
 
 /** Das Zeichen ohne Rundung und ohne Haarlinie — randlos auf dem Markengrund. */
@@ -116,12 +133,12 @@ function startbild(svg, breite, hoehe, anteil = 0.3) {
 }
 
 /**
- * Vordergrund des adaptiven Android-Symbols: das Zeichen auf 66 % der Kante,
- * mittig, transparent drumherum. Android beschneidet bis zu 28 % der Kante,
- * je nach Form, die der Hersteller gewaehlt hat.
+ * Vordergrund des adaptiven Android-Symbols: das Zeichen auf 58 % der Kante,
+ * mittig, transparent drumherum. Sicher sichtbar ist nur ein Kreis von 66 der
+ * 108 dp; bei 58 % liegt auch der Tally-Punkt oben rechts noch darin.
  */
 function adaptiv(svg, kante) {
-  const mass = Math.round(kante * 0.62);
+  const mass = Math.round(kante * 0.58);
   const rand = Math.round((kante - mass) / 2);
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${kante}" height="${kante}" viewBox="0 0 ${kante} ${kante}">` +
@@ -155,7 +172,7 @@ if (!existsSync(QUELLE)) {
 }
 
 const tmp = mkdtempSync(join(tmpdir(), "app-bilder-"));
-const svg = readFileSync(QUELLE, "utf8");
+const svg = ausDemRaster(readFileSync(QUELLE, "utf8"));
 const flach = randlos(svg);
 try {
   if (existsSync("ios")) {
@@ -176,7 +193,7 @@ try {
       // Der Vordergrund der adaptiven Form wird groesser angelegt: Android
       // skaliert ihn auf 108 dp und schneidet davon den Rand ab.
       const gross = Math.round((kante * 108) / 48);
-      male(adaptiv(svg, gross), gross, gross, `${res}/mipmap-${dichte}/ic_launcher_foreground.png`, tmp, {
+      male(adaptiv(flach, gross), gross, gross, `${res}/mipmap-${dichte}/ic_launcher_foreground.png`, tmp, {
         alpha: true,
       });
     }
