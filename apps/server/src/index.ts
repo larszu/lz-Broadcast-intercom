@@ -19,7 +19,7 @@ import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { attachTalktomeCompat } from "./compat/talktome.js";
 import { ADMIN_COOKIE, AdminStore, attachAdmin, cookieValue } from "./auth.js";
 import { announceCore } from "./discovery.js";
-import { Presence } from "./presence.js";
+import { dropDeadConnections, Presence } from "./presence.js";
 import { AnnounceError, Announcer, announcerFromBody, attachAnnounce, syncAnnouncerDevice } from "./announce.js";
 import { isTranscriptEvent, TRANSCRIPT_FORMATS, TranscriptLog, transcriptionFromBody, type TranscriptFormat } from "./transcriptLog.js";
 import {
@@ -784,6 +784,19 @@ function assignDeviceToUser(deviceId: string, userId?: string): void {
 	user.updatedAt = now();
 }
 
+/**
+ * Hands a station to a person (or to nobody). Consent to transcription belongs
+ * to the person, not to the beltpack: the next one starts with it off.
+ */
+function setDeviceUser(device: BeltpackDevice, userId?: string): void {
+	const next = userId || undefined;
+	if ((device.userId || undefined) !== next) device.transcriptionChannelIds = [];
+	device.userId = next;
+	assignDeviceToUser(device.id, next);
+	applyUserPermissions(device);
+	dropUnwantedRecognizers();
+}
+
 function applyUserPermissions(device: BeltpackDevice): void {
 	const user = ensureUser(device.userId);
 	if (!user) {
@@ -1042,16 +1055,18 @@ function handleMessage(message: ClientMessage): void {
 				break;
 			}
 			const existing = ensureDevice(message.payload.id);
+			const userId = message.payload.userId || existing?.userId;
 			const next: BeltpackDevice = {
 				id: message.payload.id,
 				label: message.payload.label || existing?.label || message.payload.id,
 				role: message.payload.role || existing?.role || "beltpack",
 				transport: message.payload.transport,
-				userId: message.payload.userId || existing?.userId,
+				userId,
 				channelIds: message.payload.channelIds || existing?.channelIds || ["ch1"],
 				talkChannelId: existing?.talkChannelId,
 				listenChannelIds: existing?.listenChannelIds || ["ch1"],
-				transcriptionChannelIds: existing?.transcriptionChannelIds || [],
+				// Another person at this station: consent starts anew (setDeviceUser).
+				transcriptionChannelIds: (existing?.userId === userId && existing?.transcriptionChannelIds) || [],
 				battery: existing?.battery || {
 					percent: message.payload.transport === "ethernet" ? 100 : 85,
 					charging: message.payload.transport === "ethernet",
@@ -1072,6 +1087,7 @@ function handleMessage(message: ClientMessage): void {
 
 			state.devices[next.id] = next;
 			assignDeviceToUser(next.id, next.userId);
+			dropUnwantedRecognizers();
 
 			if (next.connectedAntennaId && state.antennas[next.connectedAntennaId]) {
 				const antenna = state.antennas[next.connectedAntennaId];
@@ -1187,9 +1203,7 @@ function handleMessage(message: ClientMessage): void {
 				return;
 			}
 
-			device.userId = message.payload.userId;
-			assignDeviceToUser(device.id, message.payload.userId);
-			applyUserPermissions(device);
+			setDeviceUser(device, message.payload.userId);
 			emitEvent("assign", `${device.label} user set to ${device.userId ? state.users[device.userId].name : "none"}`);
 			break;
 		}
@@ -1525,10 +1539,7 @@ app.delete("/api/users/:id", (req, res) => {
 	}
 
 	Object.values(state.devices).forEach((device) => {
-		if (device.userId === user.id) {
-			device.userId = undefined;
-			applyUserPermissions(device);
-		}
+		if (device.userId === user.id) setDeviceUser(device, undefined);
 	});
 
 	delete state.users[user.id];
@@ -1549,9 +1560,7 @@ app.patch("/api/devices/:id/user", (req, res) => {
 		return;
 	}
 
-	device.userId = userId;
-	assignDeviceToUser(device.id, userId);
-	applyUserPermissions(device);
+	setDeviceUser(device, userId);
 	emitEvent("assign", `${device.label} assigned to ${userId ? state.users[userId].name : "no user"}`);
 	res.json({ ok: true, state });
 });
@@ -2281,15 +2290,13 @@ app.patch("/api/devices/:id", (req, res) => {
 	device.channelIds = req.body?.channelIds || device.channelIds;
 	device.listenChannelIds = req.body?.listenChannelIds || device.listenChannelIds;
 	device.transcriptionChannelIds = req.body?.transcriptionChannelIds || device.transcriptionChannelIds || [];
-	if (typeof req.body?.userId === "string" || req.body?.userId === null) {
-		device.userId = req.body?.userId || undefined;
-	}
 	if (req.body?.transport) {
 		device.transport = req.body.transport;
 	}
-	applyUserPermissions(device);
-	assignDeviceToUser(device.id, device.userId);
-	dropUnwantedRecognizers();
+	// Last: a change of person clears the transcription channels, also those
+	// the same form sent along.
+	const { userId } = req.body ?? {};
+	setDeviceUser(device, typeof userId === "string" || userId === null ? userId : device.userId);
 	emitEvent("assign", `Device ${device.id} updated`);
 	res.json({ ok: true, state });
 });
@@ -2376,6 +2383,8 @@ app.patch("/api/matrix", (req, res) => {
 	emitEvent("matrix", `Matrix ${fromDeviceId} -> ${toDeviceId} on ${channelId}: ${enabled ? "ON" : "OFF"}`);
 	res.json({ ok: true, state });
 });
+
+dropDeadConnections(wss);
 
 wss.on("connection", (ws) => {
 	const sessionId = randomUUID();
