@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><defs>
+  <linearGradient id="ag" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#26426A"/>
+    <stop offset="0.55" stop-color="#1D324F"/>
+    <stop offset="1" stop-color="#132040"/>
+  </linearGradient>
+  <linearGradient id="al" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.12"/>
+    <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+  </linearGradient>
+  <filter id="as" x="-10%" y="-10%" width="120%" height="125%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="14"/>
+    <feOffset dy="12"/>
+    <feComponentTransfer><feFuncA type="linear" slope="0.32"/></feComponentTransfer>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+</defs><g transform="translate(100 100)"><rect x="0" y="0" width="824" height="824" rx="185" fill="url(#ag)" filter="url(#as)"/><rect x="0" y="0" width="824" height="824" rx="185" fill="url(#al)"/><rect x="3" y="3" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="6"/><path d="M 236 470 V 400 A 176 176 0 0 1 588 400 V 470" fill="none" stroke="#F6F5F0" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><rect x="186" y="420" width="112" height="180" rx="40" fill="#F6F5F0"/><rect x="526" y="420" width="112" height="180" rx="40" fill="#F6F5F0"/><path d="M 582 600 V 620 Q 582 670 522 670 H 470" fill="none" stroke="#8C9CB3" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><rect x="400" y="640" width="90" height="60" rx="24" fill="#8C9CB3"/><path transform="translate(660 112)" d="M 0 47 L 7.2 0 H 56 L 48.8 47 Z" fill="#D6402E"/></g></svg>
