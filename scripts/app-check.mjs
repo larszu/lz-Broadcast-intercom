@@ -93,6 +93,10 @@ if (existsSync("ios")) {
     `ios/App/App/Info.plist: NSBonjourServices nennt nicht _${dienst}._tcp (SERVICE_TYPE des Kerns) — iOS liefert dann nie einen Treffer.`,
   );
   pruefe(
+    lies("ios/App/App/CoreFinderPlugin.swift").includes(`"_${dienst}._tcp."`) && lies("ios/App/App/SceneDelegate.swift").includes("CoreFinderPlugin()"),
+    `ios/App/App: die Suche nach dem Kern (CoreFinderPlugin) fragt nicht nach _${dienst}._tcp oder ist nicht angemeldet.`,
+  );
+  pruefe(
     /<key>UIBackgroundModes<\/key>\s*<array>[\s\S]*?<string>audio<\/string>/.test(plist),
     "ios/App/App/Info.plist: UIBackgroundModes/audio fehlt — iOS friert die WebView ein, sobald der Bildschirm ausgeht, und das Beltpack ist mitten in der Sendung still.",
   );
@@ -101,9 +105,15 @@ if (existsSync("ios")) {
 // ── 4 · Android: dasselbe, anders geschrieben ───────────────────────────
 if (existsSync("android")) {
   const manifest = lies("android/app/src/main/AndroidManifest.xml");
-  for (const recht of ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "ACCESS_NETWORK_STATE"]) {
+  for (const recht of ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "ACCESS_NETWORK_STATE", "CHANGE_WIFI_MULTICAST_STATE"]) {
     pruefe(manifest.includes(recht), `android/app/src/main/AndroidManifest.xml: ${recht} fehlt.`);
   }
+  const java = "android/app/src/main/java/de/zumpelars/lzintercom";
+  const dienst = lies("apps/server/src/discovery.ts").match(/SERVICE_TYPE = "([^"]+)"/)?.[1];
+  pruefe(
+    lies(`${java}/CoreFinder.java`).includes(`"_${dienst}._tcp"`) && lies(`${java}/MainActivity.java`).includes("registerPlugin(CoreFinderPlugin.class)"),
+    `${java}: die Suche nach dem Kern (CoreFinder) fragt nicht nach _${dienst}._tcp oder ist nicht angemeldet.`,
+  );
   pruefe(
     manifest.includes('android:usesCleartextTraffic="true"'),
     "android/app/src/main/AndroidManifest.xml: usesCleartextTraffic fehlt — ab Android 9 blockt das System die http-Verbindung zum Kern.",

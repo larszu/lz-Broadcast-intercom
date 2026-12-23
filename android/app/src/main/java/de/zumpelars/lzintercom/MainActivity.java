@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(CoreFinderPlugin.class);
         super.onCreate(savedInstanceState);
         // Die Sprechtaste muss waehrend der Sendung erreichbar bleiben: Der
         // Bildschirm geht nicht von selbst aus, solange die App vorn ist.
