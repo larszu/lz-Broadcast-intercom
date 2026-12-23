@@ -180,6 +180,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # electron-builder skips PR signing by default. Allow only the trusted
+          # same-repository Mac preflight to exercise the real signed updater.
+          CSC_FOR_PULL_REQUEST: ${{ matrix.name == 'macos' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'true' || 'false' }}
         run: |
           set -eo pipefail
           set -x
