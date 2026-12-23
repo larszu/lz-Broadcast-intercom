@@ -79,6 +79,8 @@ export interface VoiceInput {
 }
 
 const OPUS = { mimeType: "audio/opus", clockRate: 48000, channels: 2 } as const;
+/** Programme sound: without this a browser mixes the two channels down. */
+const STEREO = { "sprop-stereo": 1 };
 const VP8 = { mimeType: "video/VP8", clockRate: 90000 } as const;
 const H264 = {
 	mimeType: "video/H264",
@@ -242,7 +244,7 @@ export class MediaEngine {
 			const peer = this.peer(peerId);
 			peer.plain.forEach((transport) => transport.close());
 			peer.plain = [];
-			const open = async (kind: MediaKind, codec: { mimeType: string; clockRate: number }, payloadType: number) => {
+			const open = async (kind: MediaKind, codec: { mimeType: string; clockRate: number; parameters?: Record<string, unknown> }, payloadType: number) => {
 				const transport = await this.router.createPlainTransport({
 					listenInfo: { protocol: "udp", ip: "0.0.0.0", portRange: this.opts.ingestPorts },
 					rtcpMux: true,
@@ -262,17 +264,17 @@ export class MediaEngine {
 				await this.adopt(peerId, peer, producer);
 				return { port: transport.tuple.localPort, payloadType, ssrc, codec: codec.mimeType };
 			};
-			const audio = await open("audio", OPUS, INGEST_AUDIO_PT);
+			const audio = await open("audio", { ...OPUS, parameters: STEREO }, INGEST_AUDIO_PT);
 			return video ? { audio, video: await open("video", video === "h264" ? H264 : VP8, INGEST_VIDEO_PT) } : { audio };
 		});
 	}
 
 	/**
-	 * A voice the core makes itself (announcements): the RTP comes from this
-	 * process instead of a transport. From here on it is a producer like a
+	 * A voice the core makes itself (announcements, an AES67 stream): the RTP
+	 * comes from this process instead of a transport. From here on it is a producer like a
 	 * station's — paused while silent, and only its recipients may consume it.
 	 */
-	openVoice(peerId: string): Promise<VoiceInput> {
+	openVoice(peerId: string, stereo = false): Promise<VoiceInput> {
 		return this.run(async () => {
 			if (this.closed) throw new MediaError("Media engine is closed");
 			this.direct ??= await this.router.createDirectTransport();
@@ -281,7 +283,7 @@ export class MediaEngine {
 				kind: "audio",
 				paused: true,
 				rtpParameters: {
-					codecs: [{ ...OPUS, payloadType: INGEST_AUDIO_PT }],
+					codecs: [{ ...OPUS, payloadType: INGEST_AUDIO_PT, parameters: stereo ? STEREO : {} }],
 					encodings: [{ ssrc }],
 					rtcp: { cname: `voice-${peerId}` },
 				},

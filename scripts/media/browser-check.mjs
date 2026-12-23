@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
+import { description, startSender } from "./aes67-sender.mjs";
 
 const BASE = process.env.BASE || "http://localhost:4001";
 const CHROME =
@@ -141,14 +142,16 @@ async function openBeltpack(deviceId, url = `${BASE}/?client=phone&deviceId=${de
 				awaitPromise: true,
 				returnByValue: true,
 				functionDeclaration: `async function () {
-					const sum = { connections: this.length, sent: 0, received: 0, energy: 0, frames: 0 };
+					const sum = { connections: this.length, sent: 0, received: 0, energy: 0, frames: 0, stereo: {} };
 					for (const pc of this) {
-						for (const report of (await pc.getStats()).values()) {
+						const stats = await pc.getStats();
+						for (const report of stats.values()) {
 							if (report.type === "outbound-rtp" && report.kind === "audio") sum.sent += report.bytesSent || 0;
 							if (report.type === "inbound-rtp" && report.kind === "video") sum.frames += report.framesDecoded || 0;
 							if (report.type === "inbound-rtp" && report.kind === "audio") {
 								sum.received += report.bytesReceived || 0;
 								sum.energy += report.totalAudioEnergy || 0;
+								sum.stereo[report.id] = /(^|;)stereo=1/.test(stats.get(report.codecId)?.sdpFmtpLine || "");
 							}
 						}
 					}
@@ -365,6 +368,8 @@ try {
 			const before = await b.audioStats();
 			await until("ffmpeg's sound at B", async () => (await b.audioStats()).received > before.received + 4000);
 			check("B hears the RTP feed", true);
+			const now = (await b.audioStats()).stereo;
+			check("…in stereo", Object.keys(now).some((id) => !(id in before.stereo) && now[id]), JSON.stringify({ before: before.stereo, now }));
 			await until("the picture button at B", () => b.evaluate(`Boolean(document.querySelector(".phoneVideoBtn"))`));
 			await b.evaluate(`document.querySelector(".phoneVideoBtn").click()`);
 			await until("decoded H.264 at B", async () => (await b.audioStats()).frames > before.frames + 10, 20000);
@@ -375,6 +380,29 @@ try {
 		}
 	} else {
 		console.log("  –  RTP feed from ffmpeg: not run (no ffmpeg on this machine)");
+	}
+
+	// ── An AES67 stream, from a simulated sender to this machine ──
+	const before = await b.audioStats();
+	const aesFeed = (await api("POST", "/api/feeds", { name: "Check AES67" })).feed;
+	const aesStream = { from: "127.0.0.1", to: "127.0.0.1", port: 15004, channels: 2, name: "Check tone" };
+	const aesSet = await api("POST", `/api/feeds/${aesFeed.id}/aes67`, { sdp: description(aesStream) });
+	check("a pasted SDP is taken", aesSet?.feed?.aes67?.name === "Check tone", JSON.stringify(aesSet));
+	const stopSender = await startSender({ ...aesStream, announce: false });
+	try {
+		ws.send(JSON.stringify({ type: "set_listen", payload: { id: b.deviceId, channelIds: ["__sys_program__"] } }));
+		await until("the AES67 stream at B", async () => {
+			const heard = await b.audioStats();
+			return heard.received > before.received + 4000 && heard.energy > before.energy + 0.01;
+		});
+		check("B hears the AES67 stream", true);
+		const now = (await b.audioStats()).stereo;
+		check("…in stereo", Object.keys(now).some((id) => !(id in before.stereo) && now[id]), JSON.stringify({ before: before.stereo, now }));
+		const row = (await api("GET", "/api/feeds")).feeds.find((item) => item.id === aesFeed.id);
+		check("the feed is live", row?.live === true, JSON.stringify(row));
+	} finally {
+		stopSender();
+		await api("DELETE", `/api/feeds/${aesFeed.id}`);
 	}
 	ws.close();
 

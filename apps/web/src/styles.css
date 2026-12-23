@@ -781,7 +781,7 @@ input[type="range"]:disabled {
   .monitorLeft { border-right: none; border-bottom: 1px solid var(--border); max-height: 60vh; }
   .monitorRight { width: 100%; flex: 1; }
   .configSplitPane { grid-template-columns: 1fr; }
-  .configTab { padding: 7px 12px; font-size: 12px; }
+  .configTab { padding: 7px 12px; font-size: 12px; flex: none; }
   .configTabBar { padding: 8px 10px 0; overflow-x: auto; }
   .viewPanel { padding: 12px 14px; }
   .saveAsBar { flex-wrap: wrap; }
@@ -1486,6 +1486,14 @@ textarea:focus-visible,
 .ruleForm .ruleWide { flex: 1; min-width: 240px; }
 .ruleRow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .ruleAction { font-family: ui-monospace, monospace; font-size: 12px; color: var(--text2); flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+/* Programme feeds (Setup → Feeds) */
+.feedState { flex: 1; min-width: 200px; font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }
+.feedState.live { color: var(--success-text, var(--text)); }
+.ruleRow a.btnSmall { display: inline-flex; align-items: center; min-height: var(--ziel); text-decoration: none; }
+.ruleForm .feedSdp { flex-basis: 100%; }
+.ruleForm textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }
+.feedHint { flex-basis: 100%; margin: 0; font-size: 12px; }
+
 /* Revoked browser beltpacks (Setup → Devices & Users) */
 .dmRevoked { margin-top: 12px; }
 .dmRevokedTitle { font-size: 11px; color: var(--text2); margin: 0 0 6px; text-transform: uppercase; letter-spacing: .05em; }

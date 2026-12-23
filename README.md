@@ -42,8 +42,8 @@ publishes by itself — nothing in this repo needs changing.
 - **Live captions** (Setup → Automation) — every transcript line of all or chosen channels goes out immediately as one **OSC** message, by default `/lzvm/caption s:text` to [LZ Vision Mixer](https://github.com/larszu/lz-vision-mixer) (`127.0.0.1:4210`), which shows it in its captions graphic; optionally as "Speaker: text" and with a layer number as a second `i` argument; at most 10 lines per second, a *Test* button sends a sample caption. Stored in the show config; REST `GET`/`PATCH /api/automation/captions`, `POST /api/automation/captions/test`
 - **Announcements** (Setup → Automation) — another program, such as the auto director of LZ Camera Bridge, speaks short WAV sentences into a channel or to one person. The voice is a station with a name, talk rights and matrix like any other, off until the admin allows a target; people who talk come first. See [Announcements](#announcements-from-another-program)
 - **Plugin Bridge** — optional VST/audio plugin integration via WebSocket
-- **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. It is the only audio path: without it the core has no sound and says so in the monitor, on every beltpack and in `GET /api/media/status`. If its worker stops, the core starts it again and the beltpacks reconnect their audio by themselves; talktome panels are made to sign in again, an RTP ingest of a feed has to be opened anew. The core listens in on a talking station itself (Opus decoded to 16 kHz PCM), so **transcription, keyword rules and live captions** follow what is actually said on the channel, and a line ends when the talk ends. The **browser beltpack** talks and listens this way: the microphone is sent as Opus only while the station talks (no RTP leaves the browser otherwise), also when a Companion key opens the talk; if the connection cannot be made it says so, names the port and tries again. After a reconnect the beltpack registers again by itself. The **desktop app** (Electron 45, Node 24) carries the engine's worker for Windows x64 and for both macOS architectures; the release run starts the packaged app and fails if it comes up without it
-- **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
+- **Media engine** — the core runs a [mediasoup](https://mediasoup.org) router (Opus over WebRTC, one UDP/TCP port) and decides on the server who may hear whom: a station that leaves a channel loses the audio there, not in its browser. It is the only audio path: without it the core has no sound and says so in the monitor, on every beltpack and in `GET /api/media/status`. If its worker stops, the core starts it again and the beltpacks reconnect their audio by themselves; talktome panels are made to sign in again, an RTP ingest of a feed has to be opened anew (an AES67 stream comes back by itself). The core listens in on a talking station itself (Opus decoded to 16 kHz PCM), so **transcription, keyword rules and live captions** follow what is actually said on the channel, and a line ends when the talk ends. The **browser beltpack** talks and listens this way: the microphone is sent as Opus only while the station talks (no RTP leaves the browser otherwise), also when a Companion key opens the talk; if the connection cannot be made it says so, names the port and tries again. After a reconnect the beltpack registers again by itself. The **desktop app** (Electron 45, Node 24) carries the engine's worker for Windows x64 and for both macOS architectures; the release run starts the packaged app and fails if it comes up without it
+- **Programme feed with picture** — a feed plays into a channel (by default the Program system channel) without being a station: everyone who listens to the channel hears it, and it steps back by the user's priority dim while someone talks to that station. The beltpack shows the feed's picture on demand (*Programme picture*); no video is fetched before that. Sources: a browser with camera and microphone (`?client=feed&feed=<id>` — also a capture card or virtual camera), an **AES67 stream** from the network (sound only), or plain RTP from ffmpeg, GStreamer or a bridge (Opus, plus VP8 or H.264). See [Programme feed](#programme-feed)
 - **Updates on request** — the desktop app says when there is a new version, and downloads and installs it only when asked ([details](#updates))
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
@@ -258,6 +258,10 @@ what the optional mkcert step above is for.
 
 ## Programme feed
 
+Feeds are made and connected under **Setup → Feeds**: a name and a channel, then
+a browser or an AES67 stream as the source. The same over HTTP, and plain RTP
+only there:
+
 ```bash
 # 1. Create the feed (once; it is stored in the show config)
 curl -X POST http://localhost:4001/api/feeds -H 'Content-Type: application/json' -d '{"name":"PGM"}'
@@ -279,6 +283,36 @@ source cannot be asked for a key frame, so send one every second or so (`-g`).
 The first packet decides where a port accepts RTP from; the ports are not
 encrypted — keep them inside the production network. Listeners that cannot
 receive WebRTC do not get the feed.
+
+### AES67 stream as the source
+
+The core receives L24 or L16 at 48 kHz with 1 to 64 channels, takes two of them
+(the same one twice for mono) and passes them on in stereo. Streams that devices
+announce over SAP are offered for selection; for any other, paste its SDP. The
+choice is stored in the show config and connects again after a restart. If the
+device announces the same stream at another address, the feed follows it.
+
+```bash
+curl http://localhost:4001/api/aes67/streams
+curl -X POST http://localhost:4001/api/feeds/<id>/aes67 -H 'Content-Type: application/json' -d '{"stream":"<stream id>","left":1,"right":2}'
+# or with "sdp": "v=0\r\n…" instead of "stream"
+```
+
+- The core joins the stream on every LAN address it has;
+  `INTERCOM_AES67_INTERFACES` limits it to some. SAP comes in on UDP 9875, the
+  sound on the port the stream names (often 5004). A firewall on the core has to
+  let both in, and a switch with IGMP snooping needs a querier in the network.
+- **Receiving only.** The core does not follow the network's PTP clock. A feed
+  does not need it: the browsers' jitter buffers follow the
+  sender's timestamps. Sending AES67 would need that clock, so it is not offered.
+- Up to 4 ms of reordering is put right. What is lost for good is silent and
+  counted in the list.
+- **Tested against a simulated sender only**, not yet with a Dante or other AES67
+  device. By Audinate's documentation a Dante device sends AES67 only once that
+  mode is switched on for it, and then as multicast flows.
+
+To try it without any such device, `node scripts/media/aes67-sender.mjs`
+announces a stream and sends test tones.
 
 ## Announcements from another program
 
@@ -672,7 +706,9 @@ sign-in itself, the talktome login, and — with the control key —
 | GET | `/users/:id/targets`, `/users/:id/productions`, `/login/options` | talktome protocol (bearer token) |
 | GET/POST | `/api/feeds` | List programme feeds (with `live`, `video`, received bytes) / create one `{ name, channelId? }` |
 | DELETE | `/api/feeds/:id` | Delete a feed and end its media |
-| POST/DELETE | `/api/feeds/:id/ingest` | Open plain RTP ports for the feed `{ video?: "vp8" \| "h264" }` / close the source |
+| POST/DELETE | `/api/feeds/:id/ingest` | Open plain RTP ports for the feed `{ video?: "vp8" \| "h264" }` / close the source, whichever it is |
+| GET | `/api/aes67/streams` | AES67 streams announced on the network right now: `{ enabled, streams }` |
+| POST | `/api/feeds/:id/aes67` | The feed plays an AES67 stream `{ stream \| sdp, left?, right? }`; replaces its source |
 | POST | `/api/control/action` | Companion control action |
 | POST/GET/DELETE | `/api/announce`, `/api/announce/:id` | Speak a WAV file into a channel or to a person / ask what became of it / cancel it ([details](#announcements-from-another-program)) |
 | GET | `/api/announce/targets` | Where announcements are allowed: `[{ id, name, kind }]` |
@@ -744,6 +780,8 @@ from its `.bak` copy with the one after.
 | `MEDIA_ANNOUNCED_IP` | – | Only behind NAT: the address clients reach the media port at. Unset, the core binds every LAN address it finds at start |
 | `INTERCOM_MEDIA` | – | Set to `0` to run the core without audio |
 | `MEDIA_INGEST_PORTS` | `40100-40199` | UDP port range for feeds that arrive as plain RTP |
+| `INTERCOM_AES67` | – | Set to `0` to neither look for AES67 streams nor receive them |
+| `INTERCOM_AES67_INTERFACES` | every LAN address | Comma-separated local addresses to receive AES67 on |
 | `INTERCOM_DATA_DIR` | `data/` next to the built server | Base dir for `configs/` + `models/`; the desktop app points this at the OS user-data dir |
 | `WEB_DIST` | `apps/web/dist` next to the built server | When present, the core serves the built web UI from here (same origin as the API); unset in dev, where Vite serves it |
 | `VOSK_MODEL_PATH` | `data/models/vosk-model-small-en-us-0.15` | Path to an unpacked Vosk model |
