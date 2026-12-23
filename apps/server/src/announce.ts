@@ -237,11 +237,23 @@ interface Announcement {
 	text: string;
 	/** Since when a person keeps it waiting. */
 	heldSince?: number;
+	/** After this moment its first word would come too late. */
+	latestStart: number;
 	stopped: boolean;
 }
 
+/** What became of an announcement. `202` only says that it was taken. */
+export interface AnnounceStatus {
+	state: "waiting" | "running" | "done" | "dropped" | "stopped";
+	/** Why it was dropped or stopped. */
+	reason?: string;
+}
+/** Announcements whose end can still be asked for. */
+const REMEMBERED = 100;
+
 export class Announcer {
 	private readonly waiting: Announcement[] = [];
+	private readonly ended = new Map<string, AnnounceStatus>();
 	private current: Announcement | null = null;
 	private choosing = false;
 	private timer?: ReturnType<typeof setTimeout>;
@@ -259,14 +271,29 @@ export class Announcer {
 		}
 	}
 
-	add(talkChannelId: string, priority: AnnouncePriority, speech: Speech, text = ""): string {
+	/** `maxWaitMs`: said within this time or not at all. */
+	add(talkChannelId: string, priority: AnnouncePriority, speech: Speech, text = "", maxWaitMs = Infinity): string {
 		const refused = refusal(this.host.state(), talkChannelId);
 		if (refused) throw refused;
 		this.checkRoom(speech.durationMs);
-		const item: Announcement = { id: randomUUID(), talkChannelId, priority, speech, text, stopped: false };
+		const item: Announcement = { id: randomUUID(), talkChannelId, priority, speech, text, latestStart: Date.now() + maxWaitMs, stopped: false };
 		this.waiting.push(item);
 		this.next();
 		return item.id;
+	}
+
+	status(id: string): AnnounceStatus | null {
+		if (this.current?.id === id) return { state: "running" };
+		if (this.waiting.some((item) => item.id === id)) return { state: "waiting" };
+		return this.ended.get(id) ?? null;
+	}
+
+	private remember(id: string, status: AnnounceStatus): void {
+		this.ended.set(id, status);
+		for (const old of this.ended.keys()) {
+			if (this.ended.size <= REMEMBERED) break;
+			this.ended.delete(old);
+		}
 	}
 
 	cancel(id: string): boolean {
@@ -326,6 +353,7 @@ export class Announcer {
 		const index = this.waiting.indexOf(item);
 		if (index < 0) return;
 		this.waiting.splice(index, 1);
+		this.remember(item.id, { state: "dropped", reason });
 		this.host.event(`Announcement to ${this.nameOf(item)} dropped: ${reason}`);
 	}
 
@@ -346,11 +374,13 @@ export class Announcer {
 				const refused = refusal(this.host.state(), item.talkChannelId);
 				if (refused) {
 					this.drop(item, "no longer allowed");
+				} else if (now > item.latestStart) {
+					this.drop(item, "too late");
 				} else if (item.priority === "normal" && this.personTalks(item.talkChannelId)) {
 					item.heldSince ??= now;
 					const left = item.heldSince + ANNOUNCE_HOLD_MS - now;
 					if (left <= 0) this.drop(item, "someone is talking");
-					else recheckMs = Math.min(recheckMs, left);
+					else recheckMs = Math.min(recheckMs, left, item.latestStart - now + 1);
 				} else if (!chosen || (item.priority === "high" && chosen.priority === "normal")) {
 					chosen = item;
 				}
@@ -376,6 +406,7 @@ export class Announcer {
 		if (this.current !== item) return;
 		item.stopped = true;
 		this.current = null;
+		this.remember(item.id, reason ? { state: "stopped", reason } : { state: "done" });
 		this.host.talk(undefined);
 		if (reason) this.host.event(`Announcement to ${this.nameOf(item)} stopped: ${reason}`);
 		this.next();
@@ -464,16 +495,19 @@ export function attachAnnounce(app: Express, announcer: Announcer, state: () => 
 		// Target and rights first: a file nobody may play is not even read.
 		(req: Request, res: Response, next: NextFunction) =>
 			answer(res, () => {
-				const { priority = "normal", text = "" } = req.query;
+				const { priority = "normal", text = "", maxWaitMs } = req.query;
 				if (priority !== "normal" && priority !== "high") throw new AnnounceError(400, "priority must be normal or high");
 				if (typeof text !== "string" || text.length > ANNOUNCE_MAX_TEXT) {
 					throw new AnnounceError(400, `text may have ${ANNOUNCE_MAX_TEXT} characters at most`);
+				}
+				if (maxWaitMs !== undefined && (typeof maxWaitMs !== "string" || !/^\d{1,6}$/.test(maxWaitMs))) {
+					throw new AnnounceError(400, "maxWaitMs must be a whole number of milliseconds");
 				}
 				const target = resolveTarget(state(), req.query);
 				const refused = refusal(state(), target);
 				if (refused) throw refused;
 				announcer.checkRoom();
-				res.locals.announce = { target, priority, text: plainText(text) };
+				res.locals.announce = { target, priority, text: plainText(text), maxWaitMs: maxWaitMs === undefined ? undefined : Number(maxWaitMs) };
 				next();
 			}),
 		(req: Request, res: Response, next: NextFunction) => {
@@ -487,11 +521,17 @@ export function attachAnnounce(app: Express, announcer: Announcer, state: () => 
 		(req: Request, res: Response) =>
 			answer(res, () => {
 				if (!Buffer.isBuffer(req.body)) throw new AnnounceError(400, "Send the sound as the body, Content-Type: audio/wav");
-				const { target, priority, text } = res.locals.announce;
+				const { target, priority, text, maxWaitMs } = res.locals.announce;
 				const speech = parseWav(req.body);
-				res.status(202).json({ id: announcer.add(target, priority, speech, text), durationMs: speech.durationMs });
+				const id = announcer.add(target, priority, speech, text, maxWaitMs);
+				res.status(202).json({ id, durationMs: speech.durationMs, state: announcer.status(id)?.state });
 			}),
 	);
+
+	app.get("/api/announce/:id", (req, res) => {
+		const status = announcer.status(req.params.id);
+		res.status(status ? 200 : 404).json(status ?? { ok: false, error: "No such announcement" });
+	});
 
 	app.delete("/api/announce/:id", (req, res) => {
 		const found = announcer.cancel(req.params.id);

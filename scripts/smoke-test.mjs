@@ -129,6 +129,21 @@ async function run() {
 	check("control missing action → 400", (await api("POST", "/api/control/action", {})).status === 400);
 	check("control unknown device → 404", (await api("POST", "/api/control/action", { action: "ptt_start", deviceId: "nope" })).status === 404);
 
+	// ── A show saved while somebody talks ──
+	const ptt = (action) => api("POST", "/api/control/action", { action, deviceId: "bp-smoke-1", slotIndex: 0 });
+	const talking = async () => (await api("GET", "/api/state")).json?.devices?.["bp-smoke-1"]?.talkChannelId;
+	const before = (await api("GET", "/api/state")).json?.activeConfig?.name;
+	await ptt("ptt_start");
+	const talkedOn = await talking();
+	await api("POST", "/api/configs/save", { name: "smoke-talk" });
+	await api("POST", "/api/configs/load", { name: "smoke-talk" });
+	check("loading a show does not cut off who is talking", Boolean(talkedOn) && (await talking()) === talkedOn);
+	await ptt("ptt_stop");
+	await api("POST", "/api/configs/load", { name: "smoke-talk" });
+	check("loading a show opens no talk that was open when it was saved", !(await talking()));
+	await api("POST", "/api/configs/save", { name: before });
+	check("the show for this check is gone again", (await api("DELETE", "/api/configs/smoke-talk")).status === 200);
+
 	// ── Misc endpoints ──
 	check("GET /api/network/hosts → 200", (await api("GET", "/api/network/hosts")).status === 200);
 	check("GET /api/transcription/status → 200", (await api("GET", "/api/transcription/status")).status === 200);
@@ -153,6 +168,34 @@ async function run() {
 
 	ws.send(JSON.stringify({ type: "direct_call", payload: { fromDeviceId: "ws-smoke-1", toUserId: "user-smoke" } }));
 	check("WS direct_call opens temp channel", Boolean(await nextMsg(ws, (m) => m.type === "temp_channel_opened" || (m.type === "state" && m.payload?.temporaryChannels?.length > 0), 4000).catch(() => null)));
+
+	// ── Consent to transcription belongs to the person, not to the beltpack ──
+	await api("POST", "/api/users", { id: "user-smoke-b", name: "Next Op", role: "operator" });
+	const everything = { talkChannelIds: ["ch1"], listenChannelIds: ["ch1"], transcriptionChannelIds: ["ch1"] };
+	for (const id of ["user-smoke", "user-smoke-b"]) await api("PATCH", `/api/users/${id}`, { permissions: everything });
+	const consent = async () => JSON.stringify((await api("GET", "/api/state")).json?.devices?.["ws-smoke-1"]?.transcriptionChannelIds);
+	const viaWs = async (type, payload) => {
+		ws.send(JSON.stringify({ type, payload: { id: "ws-smoke-1", ...payload } }));
+		await new Promise((r) => setTimeout(r, 300));
+	};
+	const agree = () => viaWs("set_transcription_channels", { channelIds: ["ch1"] });
+	await agree();
+	await api("PATCH", "/api/devices/ws-smoke-1/user", { userId: "user-smoke" });
+	await viaWs("register_device", { label: "WS BP", transport: "wifi", userId: "user-smoke" });
+	check("the same person keeps the consent, also after a reconnect", (await consent()) === '["ch1"]', await consent());
+	const handOver = {
+		"PATCH …/user": () => api("PATCH", "/api/devices/ws-smoke-1/user", { userId: "user-smoke-b" }),
+		"PATCH device": () => api("PATCH", "/api/devices/ws-smoke-1", { userId: "user-smoke", transcriptionChannelIds: ["ch1"] }),
+		"set_user": () => viaWs("set_user", { userId: "user-smoke-b" }),
+		"register_device": () => viaWs("register_device", { label: "WS BP", transport: "wifi", userId: "user-smoke" }),
+	};
+	for (const [way, change] of Object.entries(handOver)) {
+		await agree();
+		const before = await consent();
+		await change();
+		check(`the next person has not agreed (${way})`, before === '["ch1"]' && (await consent()) === "[]", `${before} -> ${await consent()}`);
+	}
+	await api("DELETE", "/api/users/user-smoke-b");
 
 	// ── Who is there: connected without heartbeats, gone when the socket closes ──
 	const online = async (id) => (await api("GET", "/api/state")).json?.presence?.[id]?.online;
@@ -401,6 +444,7 @@ async function run() {
 	check("changing something without the admin → 401", (await anon("POST", "/api/users", { id: "user-anon", name: "Anon" })).status === 401);
 	check("nothing was created", !(await api("GET", "/api/state")).json?.users?.["user-anon"]);
 	check("server file browser without the admin → 401", (await anon("GET", "/api/fs/list")).status === 401);
+	check("another spelling of the path is no way in → 401", (await anon("GET", "/API/fs/list")).status === 401 && (await anon("GET", "/api/transcript/")).status === 401 && (await anon("POST", "/API/admin/control-key")).status === 401);
 	check("transcript without the admin → 401", (await anon("GET", "/api/transcript?format=txt")).status === 401);
 	check("key list without the admin → 401", (await anon("GET", "/api/access-keys")).status === 401);
 	check("a second setup is refused", (await anon("POST", "/api/admin/setup", { password: "another-password-123" })).status === 409);

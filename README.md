@@ -35,7 +35,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Admin sign-in** — setup, users, keys and every other change need the admin. The password is set at first start (there is no default; at least 10 characters), the session is an HttpOnly cookie for twelve hours. The first start also shows where the core is reachable and takes the first partylines. Reading the state and the beltpacks' own WebSocket stay open: beltpacks come in by invite link. Bitfocus Companion gets a **control key** (Setup → Settings & Logs) that may press keys, load a show and make the [announcements](#announcements-from-another-program) the admin has allowed — nothing else
 - **Found without an address** — the core announces itself by mDNS as `_lzintercom._tcp` with its HTTPS port, media port and certificate fingerprint
 - **Device Manager** — hardware beltpacks (Ethernet/DECT/WiFi) with full config; browser beltpacks via invite link, which the admin can **revoke** (removed and refused until restored; the phone says so and reconnects by itself once restored)
-- **Online means connected** — monitor, device list and Companion show the same: a station is online while it holds its connection (or keeps sending heartbeats) and offline as soon as that ends. One that vanishes while talking is released after five seconds; a short dropout keeps the talk
+- **Online means connected** — monitor, device list and Companion show the same: a station is online while it holds its connection (or keeps sending heartbeats) and offline as soon as that ends. One that vanishes while talking is released after five seconds; a short dropout keeps the talk. If it cannot even close its connection (Wi-Fi gone, battery dead), the core notices after about 20 seconds without an answer
 - **Companion / Stream Deck control** — REST control endpoint plus a ready-to-use [Bitfocus Companion module](companion-module/) (`companion-module/`)
 - **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view (Monitor → Transcripts) filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks. See [Transcription and privacy](#transcription-and-privacy)
 - **Keyword rules** (Setup → Automation) — a word or phrase in a transcript line sends an **OSC** message (UDP; address, then text, channel, speaker, keyword as strings) or a **webhook** (POST JSON), optionally only for one channel; whole words only, at most once per second per rule, a *Test* button sends a sample line. Stored in the show config; REST under `/api/automation/rules`
@@ -47,6 +47,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Updates on request** — the desktop app says when there is a new version, and downloads and installs it only when asked ([details](#updates))
 - **Device library** — sign in to [devices.zumpelars.de](https://devices.zumpelars.de) (Setup → Settings & Logs), sync shared intercom device types as a read-only source; own device types are uploaded automatically (new or changed ones, at start and after each edit) and **Sync now** uploads, then fetches. The synced copy keeps working without the server: it changes only on a successful answer (offline, timeouts, errors and sign-out leave it as is), every server address keeps its own copy, and a freshly set-up empty server never wipes it; the `intercom` facet format is documented in [docs/device-library.md](docs/device-library.md)
 - **Device types** — own and library types under Setup → Device types; *Add device* takes role and transports from the picked type
+- **Phone apps (iOS and Android)** — the beltpack as a real app: install it, enter the core's address or paste the invite link, talk. No certificate warning: the app is a secure context by itself, reaches the core over plain `http://<core>:4001` and still gets the microphone. The screen stays on while the app is in front; running in the background is not covered yet. The app is the beltpack and nothing else; the console stays in the browser. CI builds both, connects them to a core in simulator and emulator, and leaves the Android debug APK as an artifact ([details](docs/apps.md))
 - **Light and dark** — every surface comes in both, with a visible **Auto · Light · Dark** switch in the header (operator console) and next to the beltpack's settings button. Auto follows the phone or desktop; the choice is remembered per browser. Dark is anthracite, not navy: surfaces and text stay neutral and brand blue is used as an accent only, following the house UI rules
 - **Intercom plan import** — reads the vendor-neutral `avplan-intercom` file the AV Planner Suite exports: conferences, stations, and talk/listen kept apart. Merged by name, never deleting ([details](docs/plan-import.md))
 
@@ -300,7 +301,10 @@ say -o cue.wav --file-format=WAVE --data-format=LEI16@24000 "Camera two, stand b
 
 curl -X POST "http://localhost:4001/api/announce?channel=CAM&priority=normal&text=Camera%20two%2C%20stand%20by" \
   -H "Authorization: Bearer $KEY" -H "Content-Type: audio/wav" --data-binary @cue.wav
-#  -> 202 {"id":"913e9d8f-…","durationMs":1749}
+#  -> 202 {"id":"913e9d8f-…","durationMs":1749,"state":"running"}
+
+curl -H "Authorization: Bearer $KEY" http://localhost:4001/api/announce/913e9d8f-…
+#  -> {"state":"done"}
 
 curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4001/api/announce/913e9d8f-…
 ```
@@ -313,6 +317,10 @@ curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4001/api/announc
 - **People come first.** While someone talks on the channel (or calls everyone),
   a `normal` announcement waits up to two seconds and is then dropped; one that
   is already running stops. `priority=high` does not wait and is heard along.
+- **In time or not at all.** With `maxWaitMs=` a sentence whose first word cannot
+  come within that time is dropped. A "stand by" after the cut is worse than none.
+- **What became of it**: `GET /api/announce/:id` says `waiting`, `running`, `done`,
+  `dropped` or `stopped`, the last two with a `reason`. The last hundred are kept.
 - **One voice, one sentence at a time.** The rest waits, `high` before `normal`;
   more than five or more than 15 s of waiting sound is answered with 429.
 - `text` (up to 500 characters) goes into the transcript as it is; the synthetic
@@ -321,7 +329,7 @@ curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4001/api/announc
 
 | Status | Meaning |
 |---|---|
-| 202 | accepted: `{ id, durationMs }` — dropping it later shows in the event log |
+| 202 | accepted: `{ id, durationMs, state }` — it may still be dropped, ask for its status |
 | 400 | file or parameters not usable, or a name that fits more than one target |
 | 401 / 403 | no valid key / target not allowed |
 | 404 | unknown target; for `DELETE`: neither waiting nor running |
@@ -446,7 +454,9 @@ the packaged app (the app bundle itself is read-only); the core reads
 The header shows the Lars Zumpe Medienproduktion signet (hidden below 640 px);
 **Setup → Settings & Logs → About** shows the logo, app name and version. Brand
 files live in `apps/web/src/assets/brand/`, app icons in `apps/desktop/build/`
-and `apps/web/public/`.
+and `apps/web/public/`. The product icon comes from the icon family in
+[larszu/lz-icons](https://github.com/larszu/lz-icons) (product key
+`lz-broadcast-intercom`) — never redraw it, only copy it over.
 
 ## Testing (headless)
 
@@ -511,6 +521,24 @@ shadows only from tokens, light **and** dark) are guarded:
 ```bash
 npm run brand:check
 ```
+
+The phone apps wrap the same UI in a native shell. Neither builds without its
+SDK, so both are built in CI; locally these are the commands
+([details](docs/apps.md)):
+
+```bash
+npm run app:sync            # build the web UI and copy it into ios/ and android/
+npm run ios:open            # Xcode
+npm run android:open        # Android Studio
+npm run app:bilder          # icon and splash from scripts/app-symbol.svg
+npm run app:check           # every path to the core goes through kernUrl(), permissions in place
+npm run app:probe           # drive the built UI from a foreign origin with a faked native shell
+```
+
+`app:probe` is how the app path is tested without a phone: it serves the built UI on its own
+port, fakes `window.Capacitor`, and walks the whole way — connect step, wrong address, right
+address, beltpack online. The dev server hides exactly that difference, because there
+everything is one origin.
 
 The licence guard reads the lockfiles and fails on GPL, AGPL, SSPL, LGPL or an
 unstated licence in what is shipped:
@@ -646,7 +674,7 @@ sign-in itself, the talktome login, and — with the control key —
 | DELETE | `/api/feeds/:id` | Delete a feed and end its media |
 | POST/DELETE | `/api/feeds/:id/ingest` | Open plain RTP ports for the feed `{ video?: "vp8" \| "h264" }` / close the source |
 | POST | `/api/control/action` | Companion control action |
-| POST/DELETE | `/api/announce`, `/api/announce/:id` | Speak a WAV file into a channel or to a person / cancel it ([details](#announcements-from-another-program)) |
+| POST/GET/DELETE | `/api/announce`, `/api/announce/:id` | Speak a WAV file into a channel or to a person / ask what became of it / cancel it ([details](#announcements-from-another-program)) |
 | GET | `/api/announce/targets` | Where announcements are allowed: `[{ id, name, kind }]` |
 | GET/PATCH | `/api/automation/announcer` | Name and rights of the announcing voice `{ name, channelIds, allowPeople, allowEmergency }` |
 | PATCH | `/api/matrix` | Set a matrix route (from → to on channel) |
@@ -678,7 +706,8 @@ is recognised on the core; the audio does not leave it.
 
 - **Each person chooses.** Once allowed, every channel on the browser beltpack
   gets *Transcribe me here*, off by default. The admin can set it per station
-  under Devices; the person sees it and can switch it off.
+  under Devices; the person sees it and can switch it off. When a station gets
+  another person, it is off again: consent stays with the person who gave it.
 - **Everyone sees it.** A beltpack says when its own speech is written down and
   for how long, and each channel names the stations transcribed on it. DECT
   beltpacks and stations on the talktome protocol cannot show this: tell those

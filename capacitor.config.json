@@ -1,0 +1,18 @@
+{
+  "appId": "de.zumpelars.lzintercom",
+  "appName": "LZ Intercom Beltpack",
+  "webDir": "apps/web/dist",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#1E1F23",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "android": {
+    "backgroundColor": "#1E1F23",
+    "allowMixedContent": true
+  },
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  }
+}

@@ -1,0 +1,125 @@
+name: Android
+
+# Baut die Android-App (Capacitor, android/) als Debug-APK, startet sie im
+# Emulator und laedt Bildschirmfoto, Logcat und das APK hoch.
+#
+# WARUM DER EMULATOR UND NICHT NUR DER BAU: Ein gruener Gradle-Lauf sagt
+# nur, dass sich das Projekt uebersetzen laesst. Ob die WebView wirklich
+# hochkommt, sagt allein die Zeile `[lzi-app] android …` aus
+# apps/web/src/lib/huelle.ts — ein Schirmbild koennte auch das Startbild
+# sein. Faellt sie aus, faellt der Lauf durch.
+#
+# Hier wird gebaut, weil auf dem Mac weder JDK noch Android-SDK liegen.
+# Das Repo ist oeffentlich, Linux-Minuten kosten nichts.
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'apps/web/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/app-*'
+      - 'scripts/android-*'
+      - '.github/workflows/android.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'apps/web/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/app-*'
+      - 'scripts/android-*'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  APP_ID: de.zumpelars.lzintercom
+  # Die Zeile, an der man erkennt, dass die WebView wirklich lief.
+  PRAEFIX: lzi-app
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          # Ohne Cache holt jeder Lauf alle Bibliotheken neu; am 2026-12-22 hat
+          # Maven Central das mit 429 abgelehnt und der Lauf war rot.
+          cache: 'gradle'
+      - run: npm ci
+      - run: npm run app:check
+      - run: npm run build
+      - run: npx cap sync android
+
+      - name: Debug-APK bauen
+        run: |
+          set -o pipefail
+          cd android
+          ./gradlew --no-daemon assembleDebug | tail -n 30
+
+      # GEMESSEN am 2026-12-22: Ohne diese Regel meldet der Runner
+      # "hardware acceleration is not available", der Emulator startet mit
+      # `-accel off` und ist nach zehn Minuten noch nicht gebootet — der
+      # Lauf faellt durch, ohne dass an der App etwas falsch waere. /dev/kvm
+      # IST auf ubuntu-latest da, nur nicht fuer den Benutzer des Laufs
+      # freigegeben.
+      - name: KVM freigeben
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      # Dass die App startet, beweist nicht, dass sie den Kern erreicht.
+      - name: Kern starten
+        run: |
+          MOCK_DEVICES=1 INTERCOM_MDNS=0 INTERCOM_DATA_DIR="$RUNNER_TEMP/kern" INTERCOM_ADMIN_PASSWORD=check-admin-password \
+            nohup node apps/server/dist/index.js > "$RUNNER_TEMP/kern.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -skf --max-time 2 https://127.0.0.1:4443/api/state >/dev/null; then echo "Kern bereit"; exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/kern.log"; exit 1
+
+      - name: Emulator starten und App pruefen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-boot-timeout: 900
+          disable-animations: true
+          # Der Runner fuehrt jede ZEILE dieses Skripts einzeln als `sh -c`
+          # aus -- eine Schleife ueber mehrere Zeilen bricht entzwei, und
+          # zwar erst, nachdem der Emulator zehn Minuten gebootet hat.
+          # Also ein Aufruf, und der Rest steht in der Datei.
+          script: bash scripts/android-pruefen.sh
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: android-debug
+          path: android-shots
+          retention-days: 14
