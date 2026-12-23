@@ -69,5 +69,3 @@ export function parseSdp(text: string): Aes67Stream | string {
 		...(source ? { source } : {}),
 	};
 }
-
-

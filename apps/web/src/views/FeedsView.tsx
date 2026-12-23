@@ -58,7 +58,13 @@ function Aes67Form({ feed, announced, api, onDone }: { feed: ProgramFeed; announ
       {pasted && (
         <label className="feedSdp">
           <span>SDP</span>
-          <textarea value={sdp} rows={6} spellCheck={false} placeholder="v=0" onChange={(e) => setSdp(e.target.value)} />
+          <textarea value={sdp} rows={6} spellCheck={false} placeholder="v=0"
+            onChange={(e) => {
+              setSdp(e.target.value);
+              // A stream announced meanwhile must not take the place of what is being typed.
+              setChosen(PASTE);
+            }}
+          />
         </label>
       )}
       <label>
