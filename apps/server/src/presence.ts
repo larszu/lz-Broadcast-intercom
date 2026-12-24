@@ -6,14 +6,15 @@
 // seconds after it had registered; the device list read `state.presence`,
 // which nobody filled; Companion read `network.online`, which never became
 // false.
-import type { BeltpackDevice, CoreState } from "@broadcast/shared";
+import { CORE_LIVENESS_MS, type BeltpackDevice, type CoreState, type ServerMessage } from "@broadcast/shared";
 import type { WebSocket, WebSocketServer } from "ws";
 
 /** A station without a connection of its own counts as there this long after a heartbeat. */
 export const HEARTBEAT_MS = 10_000;
 
 /** So often each connection is asked whether the other end is still there. */
-export const PING_MS = 5_000;
+export const PING_MS = CORE_LIVENESS_MS;
+export const LIVENESS_MESSAGE = JSON.stringify({ type: "liveness", payload: null } satisfies ServerMessage);
 /** That many questions in a row without any sign of life: the connection is dead. */
 const MISSED_PINGS = 3;
 
@@ -39,7 +40,12 @@ export function dropDeadConnections(wss: WebSocketServer, everyMs = PING_MS): ()
 				continue;
 			}
 			missed.set(ws, count + 1);
-			if (ws.readyState === ws.OPEN) ws.ping();
+			if (ws.readyState === ws.OPEN) {
+				ws.ping();
+				// Browser JS cannot observe protocol ping/pong. A separate tiny message
+				// lets even a silent receiver detect that the core has stopped answering.
+				if (ws.bufferedAmount < 64 * 1024) ws.send(LIVENESS_MESSAGE);
+			}
 		}
 	}, everyMs);
 	timer.unref();

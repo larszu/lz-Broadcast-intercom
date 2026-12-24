@@ -19,7 +19,7 @@ import { OpusDecoders, TAP_SAMPLE_RATE } from "./media/opusTap.js";
 import { attachTalktomeCompat } from "./compat/talktome.js";
 import { ADMIN_COOKIE, AdminStore, attachAdmin, cookieValue } from "./auth.js";
 import { announceCore } from "./discovery.js";
-import { dropDeadConnections, Presence } from "./presence.js";
+import { dropDeadConnections, LIVENESS_MESSAGE, Presence } from "./presence.js";
 import { AnnounceError, Announcer, announcerFromBody, attachAnnounce, syncAnnouncerDevice } from "./announce.js";
 import { Aes67Feeds, chooseChannels } from "./aes67/feeds.js";
 import { parseSdp } from "./aes67/sdp.js";
@@ -2465,6 +2465,7 @@ wss.on("connection", (ws) => {
 
 	ws.send(JSON.stringify({ type: "state", payload: state } satisfies ServerMessage));
 	ws.send(JSON.stringify({ type: "media_status", payload: mediaStatus } satisfies ServerMessage));
+	ws.send(LIVENESS_MESSAGE);
 
 	ws.on("message", (raw) => {
 		try {

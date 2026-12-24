@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { kernUrl, kernWsUrl } from "../lib/kern";
+import { startCoreSocket } from "../lib/coreSocket";
 import type { CoreState, MediaStatus, ServerMessage } from "@broadcast/shared";
 
 export type MediaMessage = Extract<ServerMessage, { type: "media_response" | "media_producer" | "media_producer_closed" }>;
@@ -33,13 +34,10 @@ export function useIntercomStore() {
   const [connection, setConnection] = useState(0);
   const [mediaStatus, setMediaStatus] = useState<MediaStatus | null>(null);
   const mediaHandlerRef = useRef<((m: MediaMessage) => void) | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const socketRef = useRef<ReturnType<typeof startCoreSocket> | null>(null);
 
   const sendWs = useCallback((message: unknown) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(message));
-    }
+    socketRef.current?.send(message);
   }, []);
 
   const setMediaHandler = useCallback((fn: ((m: MediaMessage) => void) | null) => {
@@ -62,47 +60,37 @@ export function useIntercomStore() {
   }
 
   useEffect(() => {
-    // Reconnect mit Backoff (#40): 1 s, 2 s, 4 s … hoechstens 30 s statt
-    // Dauerfeuer alle 3 s, solange der Kern fehlt. Beim Abbau der Komponente
-    // keinen neuen Versuch mehr planen.
-    let attempt = 0;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const connect = () => {
-      if (stopped) return;
-      const ws = new WebSocket(kernWsUrl());
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        attempt = 0;
+    const socket = startCoreSocket({
+      create: () => new WebSocket(kernWsUrl()),
+      opened: () => {
         setConnected(true);
         setConnection((n) => n + 1);
-      };
-      ws.onclose = () => {
+      },
+      disconnected: () => {
         setConnected(false);
-        if (stopped) return;
-        const delay = Math.min(30000, 1000 * 2 ** attempt);
-        attempt += 1;
-        timer = setTimeout(connect, delay);
-      };
-      ws.onmessage = (e) => {
-        const msg = JSON.parse(e.data) as ServerMessage;
-        if (msg.type === "state") {
-          setState(msg.payload as CoreState);
-        }
-        if (msg.type === "media_status") {
-          setMediaStatus(msg.payload);
-        }
+        // Stop stale WebRTC signalling/receive transports immediately rather
+        // than waiting for the replacement socket to complete the handshake.
+        setMediaStatus(null);
+      },
+      message: (msg) => {
+        if (msg.type === "state") setState(msg.payload as CoreState);
+        if (msg.type === "media_status") setMediaStatus(msg.payload);
         if (msg.type === "media_response" || msg.type === "media_producer" || msg.type === "media_producer_closed") {
           mediaHandlerRef.current?.(msg);
         }
-      };
-    };
-    connect();
+      },
+    });
+    socketRef.current = socket;
+    // A mobile background timer can sleep until the page becomes visible.
+    // Check the actual elapsed time at resume instead of resetting it.
+    const resume = () => { if (!document.hidden) socket.checkNow(); };
+    window.addEventListener("online", socket.checkNow);
+    document.addEventListener("visibilitychange", resume);
     return () => {
-      stopped = true;
-      clearTimeout(timer);
-      wsRef.current?.close();
+      window.removeEventListener("online", socket.checkNow);
+      document.removeEventListener("visibilitychange", resume);
+      socketRef.current = null;
+      socket.stop();
     };
   }, []);
 

@@ -136,7 +136,7 @@ export function PhoneClient({ state, sendWs, connected, connection, mediaStatus,
   );
   const programDimDb = state.users[resolvedUserId]?.callBehavior?.priorityDimDb ?? -6;
   const rtc = useWebRtcAudio({
-    session: connection > 0 && registeredOn === connection && !revoked ? connection : null,
+    session: connected && connection > 0 && registeredOn === connection && !revoked ? connection : null,
     mediaStatus,
     sendWs,
     setMediaHandler,
@@ -267,7 +267,7 @@ export function PhoneClient({ state, sendWs, connected, connection, mediaStatus,
 
 
   useEffect(() => {
-    if (channels.length === 0 || connection === 0) return;
+    if (!connected || channels.length === 0 || connection === 0) return;
     const channelIds = channels.map((ch) => ch.id).sort();
     // Deduplicate: only re-register when params actually change. The socket
     // is one of them: after a reconnect the core no longer knows which
@@ -293,7 +293,7 @@ export function PhoneClient({ state, sendWs, connected, connection, mediaStatus,
     if (resolvedUserId) {
       sendWs({ type: "set_user", payload: { id: clientId.current, userId: resolvedUserId } });
     }
-  }, [channels, clientLabel, resolvedUserId, sendWs, revoked, connection]);
+  }, [channels, clientLabel, resolvedUserId, sendWs, revoked, connection, connected]);
 
   useEffect(() => {
     const listen = myDevice?.listenChannelIds || [];
