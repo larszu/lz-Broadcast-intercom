@@ -46,6 +46,8 @@ test("a station that is gone without closing loses its connection, one that answ
 	const url = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`;
 	const answering = new WebSocket(url);
 	await once(answering, "open");
+	const [liveness] = await once(answering, "message", { signal: AbortSignal.timeout(3000) });
+	assert.deepEqual(JSON.parse(liveness.toString()), { type: "liveness", payload: null });
 	// Like a beltpack without Wi-Fi: the socket stays open, nothing comes back.
 	const connected = once(wss, "connection");
 	const silent = new WebSocket(url, { autoPong: false });

@@ -723,7 +723,12 @@ export type ClientMessage =
   /** This socket is the source of a feed (webcam and microphone of a browser). */
   | { type: "register_feed_source"; payload: { feedId: string } };
 
+/** Browser-visible liveness, independent of talk and media packets. */
+export const CORE_LIVENESS_MS = 5_000;
+export const CORE_LIVENESS_TIMEOUT_MS = 20_000;
+
 export type ServerMessage =
+  | { type: "liveness"; payload: null }
   | { type: "state"; payload: CoreState }
   | { type: "event"; payload: EventItem }
   /** Server teilt einem Gerät mit, dass ein temporärer Direktruf-Kanal geöffnet wurde */

@@ -35,7 +35,7 @@ publishes by itself — nothing in this repo needs changing.
 - **Admin sign-in** — setup, users, keys and every other change need the admin. The password is set at first start (there is no default; at least 10 characters), the session is an HttpOnly cookie for twelve hours. The first start also shows where the core is reachable and takes the first partylines. Reading the state and the beltpacks' own WebSocket stay open: beltpacks come in by invite link. Bitfocus Companion gets a **control key** (Setup → Settings & Logs) that may press keys, load a show and make the [announcements](#announcements-from-another-program) the admin has allowed — nothing else
 - **Found without an address** — the core announces itself by mDNS as `_lzintercom._tcp` with its HTTPS port, media port and certificate fingerprint
 - **Device Manager** — hardware beltpacks (Ethernet/DECT/WiFi) with full config; browser beltpacks via invite link, which the admin can **revoke** (removed and refused until restored; the phone says so and reconnects by itself once restored)
-- **Online means connected** — monitor, device list and Companion show the same: a station is online while it holds its connection (or keeps sending heartbeats) and offline as soon as that ends. One that vanishes while talking is released after five seconds; a short dropout keeps the talk. If it cannot even close its connection (Wi-Fi gone, battery dead), the core notices after about 20 seconds without an answer
+- **Online means connected** — monitor, device list and Companion show the same: a station is online while it holds its connection (or keeps sending heartbeats) and offline as soon as that ends. One that vanishes while talking is released after five seconds; a short dropout keeps the talk. If it cannot even close its connection (Wi-Fi gone, battery dead), the core notices after about 20 seconds without an answer. A new browser client also detects a silent core in about 20–25 seconds on an active page (even while only listening), retires the old socket and reconnects; on return from a suspended mobile page it checks the actual elapsed time. The previous behavior is preserved when connecting to an older core. Real locked-screen Wi-Fi loss still needs a device test.
 - **Companion / Stream Deck control** — REST control endpoint plus a ready-to-use [Bitfocus Companion module](companion-module/) (`companion-module/`)
 - **Audio transcription** — optional Vosk speech-to-text per channel; the transcript view (Monitor → Transcripts) filters by channel and text, pins channels to the front (per browser) and counts unread lines of channels filtered out, takes operator **bookmarks** ("cue 34 late") in the same timeline, and exports the show's transcript as **TXT, SRT or JSON** (`GET /api/transcript?format=txt|srt|json[&channel=<id>]`, bookmark via `POST /api/transcript/bookmark`). The server keeps the last 5,000 lines and bookmarks. See [Transcription and privacy](#transcription-and-privacy)
 - **Keyword rules** (Setup → Automation) — a word or phrase in a transcript line sends an **OSC** message (UDP; address, then text, channel, speaker, keyword as strings) or a **webhook** (POST JSON), optionally only for one channel; whole words only, at most once per second per rule, a *Test* button sends a sample line. Stored in the show config; REST under `/api/automation/rules`
@@ -642,7 +642,7 @@ Each slot in a `UserProfile` can be one of:
 ### WebSocket (`ws://localhost:4001/ws`)
 
 On connect the server immediately sends a full `state` message; thereafter it
-pushes `state` / `event` messages on every change.
+pushes `state` / `event` messages on every change. A browser-visible `liveness` frame arrives on connect and roughly every five seconds, independently of any talk or media traffic.
 
 **Client → Server:**
 
@@ -666,6 +666,7 @@ pushes `state` / `event` messages on every change.
 | Type | Payload |
 |---|---|
 | `state` | Full `CoreState` |
+| `liveness` | `null` — core is responsive; no device registration or state changes |
 | `event` | `EventItem` |
 | `temp_channel_opened` | `TemporaryChannel` |
 | `temp_channel_closed` | `{ tempChannelId }` |
