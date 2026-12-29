@@ -1,5 +1,7 @@
 # LZ Broadcast Intercom
 
+[Product page](https://intercom.zumpelars.de/en/) · [Downloads](https://intercom.zumpelars.de/en/#product-status) · Free to use.
+
 LZ Broadcast Intercom is a self-hosted, browser-based production intercom system for live events and broadcast productions. Inspired by the architecture of [Green-GO](https://green-go.eu) wireless intercoms and the open-source [Eyevinn Open Intercom](https://github.com/Eyevinn/intercom-manager) project.
 
 > ⚠️ **Currently under development.**
